@@ -8,6 +8,7 @@ mod notifications;
 mod observation;
 mod overlay_skipped;
 mod parse;
+pub(crate) mod sandbox;
 mod session;
 mod system;
 mod trace;
@@ -20,6 +21,12 @@ mod cursor_overlay_lifecycle_tests;
 
 #[cfg(test)]
 mod disposition_tests;
+
+#[cfg(test)]
+mod wait_contract_stub;
+
+#[cfg(test)]
+mod wait_contract_tests;
 
 use agent_desktop_core::{
     AppError, CursorOverlayControl, PermissionReport, PlatformAdapter, commands,
@@ -99,17 +106,17 @@ fn dispatch_command(
         Commands::MouseDown(args) => keyboard_mouse::mouse_down(args, adapter, context),
         Commands::MouseUp(args) => keyboard_mouse::mouse_up(args, adapter, context),
         Commands::MouseWheel(args) => keyboard_mouse::mouse_wheel(args, adapter, context),
-        Commands::Launch(args) => app_window::launch(args, adapter),
-        Commands::CloseApp(args) => app_window::close_app(args, adapter),
+        Commands::Launch(args) => app_window::launch(args, adapter, context),
+        Commands::CloseApp(args) => app_window::close_app(args, adapter, context),
         Commands::ListWindows(args) => app_window::list_windows(args, adapter),
         Commands::ListDisplays => commands::list_displays::execute(adapter),
         Commands::ListApps(args) => app_window::list_apps(args, adapter),
-        Commands::FocusWindow(args) => app_window::focus_window(args, adapter),
-        Commands::ResizeWindow(args) => app_window::resize_window(args, adapter),
-        Commands::MoveWindow(args) => app_window::move_window(args, adapter),
-        Commands::Minimize(args) => app_window::minimize(args, adapter),
-        Commands::Maximize(args) => app_window::maximize(args, adapter),
-        Commands::Restore(args) => app_window::restore(args, adapter),
+        Commands::FocusWindow(args) => app_window::focus_window(args, adapter, context),
+        Commands::ResizeWindow(args) => app_window::resize_window(args, adapter, context),
+        Commands::MoveWindow(args) => app_window::move_window(args, adapter, context),
+        Commands::Minimize(args) => app_window::minimize(args, adapter, context),
+        Commands::Maximize(args) => app_window::maximize(args, adapter, context),
+        Commands::Restore(args) => app_window::restore(args, adapter, context),
         Commands::ListSurfaces(args) => app_window::list_surfaces(args, adapter),
         Commands::OpenSystemSurface(args) => {
             app_window::open_system_surface(args, adapter, context)
@@ -121,8 +128,10 @@ fn dispatch_command(
         }
         Commands::NotificationAction(args) => notifications::action(args, adapter, context),
         Commands::ClipboardGet(args) => clipboard::get(args, adapter, context),
-        Commands::ClipboardSet(args) => clipboard::set(args, adapter),
-        Commands::ClipboardClear => commands::clipboard_clear::execute(adapter),
+        Commands::ClipboardSet(args) => clipboard::set(args, adapter, context),
+        Commands::ClipboardClear => {
+            commands::clipboard_clear::execute(adapter, context.physical_input_policy())
+        }
         Commands::Wait(args) => system::wait(args, adapter, context),
         Commands::Status => {
             commands::status::execute_with_report_with_context(adapter, permission_report, context)
@@ -134,6 +143,7 @@ fn dispatch_command(
         Commands::Session(args) => session::dispatch(args, adapter, context),
         Commands::CursorOverlay(args) => cursor_overlay::dispatch(args, adapter, context),
         Commands::Trace(args) => trace::dispatch(args, context),
+        Commands::Sandbox(args) => sandbox::dispatch(args, adapter),
     };
     if let Some(session_id) = overlay_session {
         let _ = adapter.update_cursor_overlay(&CursorOverlayControl::show(session_id));

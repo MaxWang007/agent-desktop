@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 const NON_COMMAND_MODULES: &[&str] = &[
     "combo",
+    "escape_route",
     "execute_by_ref",
     "find_live",
     "helpers",
@@ -20,6 +21,9 @@ const NON_COMMAND_MODULES: &[&str] = &[
     "post_action_observation",
     "query",
     "find_live_test_support",
+    "sandbox_action",
+    "sandbox_install",
+    "sandbox_list",
     "selector_observation",
     "surface_scope",
     "type_text_interval",
@@ -76,7 +80,7 @@ const SHARED_REF_ACTION_TESTS: &[&str] = &[
     "uncheck",
 ];
 
-const BINARY_CONTRACT_TESTS: &[&str] = &["batch", "permissions", "version"];
+const BINARY_CONTRACT_TESTS: &[&str] = &["batch", "permissions", "sandbox", "version"];
 
 const ADAPTER_PASSTHROUGH_COMMANDS: &[&str] = &[
     "clipboard-clear",
@@ -158,7 +162,7 @@ fn macos_capability_count_includes_restored_notifications() {
     let commands = cli_command_names();
     assert_eq!(
         commands.len(),
-        60,
+        61,
         "the published CLI command count changed; update capability documentation"
     );
 }
@@ -271,12 +275,13 @@ fn listing_timeout_is_accepted_in_cli_and_batch() {
 struct ListingDeadlineAdapter;
 
 impl agent_desktop_core::ObservationOps for ListingDeadlineAdapter {
-    fn list_apps(
+    fn query_app_inventory(
         &self,
+        query: agent_desktop_core::AppInventoryQuery<'_>,
         deadline: agent_desktop_core::Deadline,
-    ) -> Result<Vec<agent_desktop_core::AppInfo>, agent_desktop_core::AdapterError> {
+    ) -> Result<agent_desktop_core::AppInventory, agent_desktop_core::AdapterError> {
         assert_eq!(deadline.timeout_ms(), 37);
-        Ok(Vec::new())
+        Ok(query.answer(Vec::new()))
     }
     fn list_windows(
         &self,
