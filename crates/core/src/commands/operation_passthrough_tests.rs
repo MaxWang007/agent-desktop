@@ -123,6 +123,7 @@ fn close_of_an_already_gone_app_reports_not_delivered_without_a_closed_claim() {
 
     let value = crate::commands::close_app::execute(
         CloseAppArgs {
+            window_id: None,
             app: "Notes".into(),
             force: false,
             policy: crate::InteractionPolicy::headless(),

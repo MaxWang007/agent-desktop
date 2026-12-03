@@ -8,8 +8,9 @@ use super::properties::property_ids::TreeProperty;
 use super::properties::property_outcome::PropertyOutcome;
 use super::properties::read_one;
 use crate::system::menu::menu_state::{MenuLocation, locate_menu};
+use crate::system::window::frame_identity::application_pid;
 use crate::system::window::window_enum::{EnumeratedWindow, WindowHandle, enumerate_top_level};
-use crate::system::window::window_identity::{live_window_owner, live_window_title};
+use crate::system::window::window_identity::live_window_title;
 use crate::system::window::window_ops::{is_foreground_window, passes_filter};
 
 /// The surfaces the named process presents right now.
@@ -94,7 +95,7 @@ pub(super) fn windows_of(
             }
         }
         seen += 1;
-        if live_window_owner(window.handle) == Some(pid) {
+        if application_pid(window.handle) == Some(pid) {
             if passes_filter(&window) {
                 windows.push(window);
             } else if is_popover_window(&window, pid) {

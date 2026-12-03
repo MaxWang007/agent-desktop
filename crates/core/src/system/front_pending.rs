@@ -133,15 +133,7 @@ impl FrontPending {
     }
 
     fn helper_still_running(&self, adapter: &dyn PlatformAdapter) -> bool {
-        let Some(root) = self.shared.root() else {
-            return false;
-        };
-        let spawned = adapter
-            .spawned_descendants(root, self.shared.captured_ms())
-            .unwrap_or_default();
-        let running = !spawned.is_empty();
-        self.shared.set_descendants(spawned);
-        running
+        self.shared.list_descendants(adapter)
     }
 
     /// One read of the front and what it asks for: a give-back under a lease

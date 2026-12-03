@@ -38,7 +38,7 @@ cd agent-desktop
 git config core.hooksPath .githooks
 ```
 
-Every platform adapter compiles only on its own OS, and the workspace names all three. An unscoped `cargo build` or `cargo test --workspace` fails on every host, so scope cargo to the host's packages. The example uses macOS. On Windows, replace `agent-desktop-macos` with `agent-desktop-windows`. On Linux, use `agent-desktop-linux`.
+Every platform adapter compiles only on its own OS, and the workspace names all three. The workspace default members are the core crate and the CLI, so a bare `cargo build`, `cargo test` or `cargo clippy --all-targets` compiles the host adapter through the CLI's target-gated dependency and leaves the other two out. Adding `--workspace` selects all three adapters, which fail to compile on every host, so scope the commands to the host's packages. The example uses macOS. On Windows, replace `agent-desktop-macos` with `agent-desktop-windows`. On Linux, use `agent-desktop-linux`.
 
 ```bash
 HOST_PKGS=(-p agent-desktop-core -p agent-desktop-macos -p agent-desktop -p agent-desktop-ffi)

@@ -30,7 +30,7 @@ agent-desktop snapshot [--app NAME] [--window-id ID] [-i] [--compact] [--skeleto
     <tr><td><code>--include-bounds</code></td><td>off</td><td>Add <code>bounds</code> to each node.</td></tr>
     <tr><td><code>--skeleton</code></td><td>off</td><td>Clamp depth to 3 and mark cut containers with <code>children_count</code>. See <a href="/desktop/skeleton-and-drill-down#take-a-skeleton">Take a skeleton</a>.</td></tr>
     <tr><td><code>--root REF</code></td><td>none</td><td>Drill into one ref's subtree and replace that region's refs. Cannot combine with <code>--surface</code> or <code>--wait-for</code>. See <a href="/desktop/skeleton-and-drill-down#drill-into-a-region">Drill into a region</a>.</td></tr>
-    <tr><td><code>--max-depth N</code></td><td><code>10</code></td><td>Maximum depth, up to 50. See <a href="/desktop/skeleton-and-drill-down#depth-with-max-depth">Depth with max-depth</a>.</td></tr>
+    <tr><td><code>--max-depth N</code></td><td><code>10</code></td><td>Maximum depth, up to 128. See <a href="/desktop/skeleton-and-drill-down#depth-with-max-depth">Depth with max-depth</a>.</td></tr>
     <tr><td><code>--timeout-ms MS</code></td><td><code>3000</code></td><td>Observation deadline. A full snapshot that runs out succeeds with <code>complete: false</code>. See <a href="/desktop/skeleton-and-drill-down#partial-observations">Partial observations</a>.</td></tr>
     <tr><td><code>--surface KIND</code></td><td><code>window</code></td><td>Read the selected UI surface. On macOS, <code>menu</code> and <code>menubar</code> are application-owned. See <a href="/desktop/surfaces#surface-kinds">Surface kinds</a>.</td></tr>
     <tr><td><code>--force-electron-a11y</code></td><td>off</td><td>Assume Chromium renderer accessibility is already forced, which skips the activation guidance.</td></tr>
@@ -39,7 +39,7 @@ agent-desktop snapshot [--app NAME] [--window-id ID] [-i] [--compact] [--skeleto
 
 `data` carries `app`, `snapshot_id`, `ref_count`, `complete`, and `tree`. Window-owned snapshots also carry `window`; macOS application-owned `menu` and `menubar` snapshots, and process-owned snapshots of a background app with no window, omit it. [Snapshots and refs](/desktop/snapshots-and-refs) shows the window-owned shape. With a post-action `--wait-for` ([Configuration](/desktop/configuration#post-action-wait-flags)), a successful snapshot adds `elapsed_ms` and `matched_selector`.
 
-Errors specific to `snapshot`: `INVALID_ARGS` for `--root` with `--surface` or `--wait-for`, a bare ref, `--max-depth` above 50, or an unsupported `--surface` when the platform supports other surfaces; `PLATFORM_NOT_SUPPORTED` when the adapter supports no surfaces; `WINDOW_NOT_FOUND` when a window-owned surface has no window; `APP_NOT_FOUND` when an application-owned surface has no matching app; `AMBIGUOUS_TARGET` when a window-owned lookup has several candidate windows; `ELEMENT_NOT_FOUND` when a macOS application-owned menu surface is absent; `STALE_REF`, `SNAPSHOT_NOT_FOUND`, or `TIMEOUT` for a `--root` drill. See [What a drill refuses](/desktop/skeleton-and-drill-down#what-a-drill-refuses).
+Errors specific to `snapshot`: `INVALID_ARGS` for `--root` with `--surface` or `--wait-for`, a bare ref, `--max-depth` above 128, or an unsupported `--surface` when the platform supports other surfaces; `PLATFORM_NOT_SUPPORTED` when the adapter supports no surfaces; `WINDOW_NOT_FOUND` when a window-owned surface has no window; `APP_NOT_FOUND` when an application-owned surface has no matching app; `AMBIGUOUS_TARGET` when a window-owned lookup has several candidate windows; `ELEMENT_NOT_FOUND` when a macOS application-owned menu surface is absent; `STALE_REF`, `SNAPSHOT_NOT_FOUND`, or `TIMEOUT` for a `--root` drill. See [What a drill refuses](/desktop/skeleton-and-drill-down#what-a-drill-refuses).
 Platform limits: supported surfaces and Chromium settle time differ by OS. See [macOS](/desktop/platforms/macos), [Windows](/desktop/platforms/windows), and [Linux](/desktop/platforms/linux).
 
 ## find
@@ -71,8 +71,8 @@ agent-desktop find [--app NAME] [--window-id ID] [--role ROLE] [--name TEXT] [--
     <tr><td><code>--surface KIND</code></td><td><code>window</code></td><td>Search an overlay. Cannot combine with <code>--root</code>.</td></tr>
     <tr><td><code>--timeout-ms MS</code></td><td><code>5000</code></td><td>Traversal deadline.</td></tr>
     <tr><td><code>--count</code></td><td>off</td><td>Return the match count only.</td></tr>
-    <tr><td><code>--first</code>, <code>--last</code>, <code>--nth N</code></td><td>off</td><td>Return one match: the first, the last, or zero-based index <code>N</code>.</td></tr>
-    <tr><td><code>--limit N</code></td><td><code>50</code></td><td>Return at most <code>N</code> matches. <code>0</code> returns all. Use <code>--limit 2</code> before a mutation to check the match is unique.</td></tr>
+    <tr><td><code>--first</code>, <code>--last</code>, <code>--nth N</code></td><td>off</td><td>Return one match: the first, the last, or zero-based index <code>N</code>. On macOS, <code>--first</code> and <code>--nth N</code> stop reading the window once that match is read when the query does not use <code>--text</code> or <code>--native-id</code> and every matched element carries an element token, so a match near the top of a long list returns quickly.</td></tr>
+    <tr><td><code>--limit N</code></td><td><code>50</code></td><td>Return at most <code>N</code> matches. <code>0</code> returns all. Use <code>--limit 2</code> before a mutation to check the match is unique. An explicit <code>--limit N</code> above <code>0</code> stops reading on macOS once <code>N</code> token-bearing matches are read when the query does not use <code>--text</code> or <code>--native-id</code>, so <code>total_matches</code> counts only those read and <code>truncated</code> is <code>true</code>. Queries with <code>--text</code>, with <code>--native-id</code>, or without <code>--limit</code> read the whole window and report the true total.</td></tr>
   </tbody>
 </table>
 
@@ -109,7 +109,7 @@ When a `--role` filter matches nothing, `roles_present` lists the roles in the s
 Reads one property of a ref.
 
 ```bash
-agent-desktop get <REF> [--property text|value|title|bounds|role|states]
+agent-desktop get <REF> [--property text|value|title|bounds|role|states] [--timeout-ms MS]
 ```
 
 <table>
@@ -119,6 +119,7 @@ agent-desktop get <REF> [--property text|value|title|bounds|role|states]
   <tbody>
     <tr><td><code>REF</code></td><td>required</td><td>Qualified ref.</td></tr>
     <tr><td><code>--property</code></td><td><code>text</code></td><td><code>text</code> is what a person reads: the value for <code>textfield</code>, <code>combobox</code>, <code>listbox</code>, <code>datefield</code>, and <code>timefield</code>, and the name for every other role, each falling back to the other. <code>value</code> is the raw value. <code>title</code> is the accessible name. <code>bounds</code>, <code>role</code>, and <code>states</code> are as named.</td></tr>
+    <tr><td><code>--timeout-ms</code></td><td><code>5000</code></td><td>Maximum milliseconds for ref resolution and live reads.</td></tr>
   </tbody>
 </table>
 
@@ -140,7 +141,7 @@ Errors specific to `get`: `INVALID_ARGS` for a bare ref or an unknown property, 
 Checks one boolean state of a ref.
 
 ```bash
-agent-desktop is <REF> [--property visible|enabled|checked|focused|expanded|selected]
+agent-desktop is <REF> [--property visible|enabled|checked|focused|expanded|selected] [--timeout-ms MS]
 ```
 
 <table>
@@ -150,6 +151,7 @@ agent-desktop is <REF> [--property visible|enabled|checked|focused|expanded|sele
   <tbody>
     <tr><td><code>REF</code></td><td>required</td><td>Qualified ref.</td></tr>
     <tr><td><code>--property</code></td><td><code>visible</code></td><td>The state to test.</td></tr>
+    <tr><td><code>--timeout-ms</code></td><td><code>5000</code></td><td>Maximum milliseconds for ref resolution and live reads.</td></tr>
   </tbody>
 </table>
 
@@ -183,7 +185,7 @@ agent-desktop screenshot [PATH] [--app NAME] [--window-id ID] [--screen N]
   <tbody>
     <tr><td><code>PATH</code></td><td>none</td><td>Save the image to this file. Without it, the image returns base64-encoded in <code>data.data</code>.</td></tr>
     <tr><td><code>--app NAME</code></td><td>none</td><td>Capture this app's window.</td></tr>
-    <tr><td><code>--window-id ID</code></td><td>none</td><td>Capture one window by id.</td></tr>
+    <tr><td><code>--window-id ID</code></td><td>none</td><td>Capture one window by id. The id is looked up first. With <code>--app</code>, the window must belong to a running instance of that app.</td></tr>
     <tr><td><code>--screen N</code></td><td>none</td><td>Capture the display at index <code>N</code> of <code>list-displays</code>, where <code>0</code> is the primary. Cannot combine with <code>--app</code> or <code>--window-id</code>.</td></tr>
   </tbody>
 </table>
@@ -200,6 +202,8 @@ agent-desktop screenshot --screen 0 screen.png
   "data": { "format": "png", "height": 900, "path": "/tmp/screen.png", "scale_factor": 1.0, "width": 1440 }
 }
 ```
+
+`screenshot --app`, `snapshot --app` and `list-windows --app` read the same window inventory, but only `screenshot` needs a window. For an app with no listed window, such as one whose only windows are hidden helpers, `list-windows --app` returns an empty list and `screenshot --app` returns `WINDOW_NOT_FOUND`; `snapshot --app` on the default `window` surface returns a process-owned snapshot for a background app, with no `data.window`, and `WINDOW_NOT_FOUND` for any other app. When several running instances share an app name, `list-windows --app` lists the windows of every instance and `--window-id` selects the window and its instance. `screenshot --app` needs one instance, so it returns `AMBIGUOUS_TARGET`; pass `--window-id` instead. `snapshot --app` on the `window` surface chooses one window from every matching instance by the order in [Choose the window](/desktop/snapshots-and-refs#choose-the-window): the only window, then the visible ones, then the single focused one, then the accessible ones. It succeeds when one instance's window is the only one in play, such as when that instance is frontmost, and returns `AMBIGUOUS_TARGET` only when several windows survive that order. An app that lists no window is resolved to one instance before the choice, so `snapshot --app` there returns `AMBIGUOUS_TARGET` when instances share its name. On macOS, `snapshot --app` for the `menu` or `menubar` surface resolves the application itself, which is ambiguous in the same way.
 
 Errors specific to `screenshot`: `PERM_DENIED` without screen-capture permission; `INVALID_ARGS` for `--screen` with a window selector, an out-of-range index, or an unwritable `PATH`; `WINDOW_NOT_FOUND` or `APP_NOT_FOUND` for an unknown target. On Linux, a covered window on a non-compositing window manager fails with `ACTION_FAILED` and `details.reason: "covered"`, and a display capture under a compositing one returns `PLATFORM_NOT_SUPPORTED`.
 

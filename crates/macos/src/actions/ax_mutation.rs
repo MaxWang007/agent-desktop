@@ -119,6 +119,15 @@ pub(crate) fn classify_perform(operation: &str, error: i32) -> Result<PerformSig
     signal_or_error(operation, PERFORM_API, error)
 }
 
+/// An uninformative return code with no witnessed change: the press reached
+/// the application, and no read can say what it did, so it is reported as
+/// delivered and unverified instead of failed.
+pub(crate) fn unwitnessed_perform_outcome(
+    reaction: Option<DeliveryObservation>,
+) -> DeliveryOutcome {
+    DeliveryOutcome::Delivered(reaction.unwrap_or(DeliveryObservation::Unverified))
+}
+
 pub(crate) fn settle_uninformative_perform(
     operation: &str,
     error: i32,
@@ -174,6 +183,18 @@ mod tests {
             )
             .unwrap(),
             DeliveryOutcome::Delivered(DeliveryObservation::Unverified),
+        );
+    }
+
+    #[test]
+    fn an_uninformative_press_with_no_witness_is_delivered_unverified_not_failed() {
+        assert_eq!(
+            super::unwitnessed_perform_outcome(None),
+            DeliveryOutcome::Delivered(DeliveryObservation::Unverified)
+        );
+        assert_eq!(
+            super::unwitnessed_perform_outcome(Some(DeliveryObservation::Verified)),
+            DeliveryOutcome::Delivered(DeliveryObservation::Verified)
         );
     }
 

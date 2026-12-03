@@ -17,6 +17,7 @@ use agent_desktop_core::DeliveryOutcome;
 pub(crate) const VALUE_LABEL: &str = "ValuePattern.SetValue";
 pub(crate) const RANGE_LABEL: &str = "RangeValuePattern.SetValue";
 pub(crate) const LEGACY_VALUE_LABEL: &str = "LegacyIAccessible.SetValue";
+pub(crate) const EDIT_REPLACE_LABEL: &str = "Win32.EM_REPLACESEL";
 
 const VALUE_WRITE_SUGGESTION: &str =
     "Refresh the snapshot and retry, or target a writable Value or RangeValue control.";
@@ -25,11 +26,12 @@ const VALUE_WRITE_SUGGESTION: &str =
 mod imp {
     use super::without_terminal_paragraph;
     use super::{
-        ActionStep, AdapterError, Deadline, DeliveryOutcome, DeliverySemantics, ErrorCode,
-        InteractionPolicy, LEGACY_VALUE_LABEL, RANGE_LABEL, UIAElement, VALUE_LABEL,
+        ActionStep, AdapterError, Deadline, DeliveryOutcome, DeliverySemantics, EDIT_REPLACE_LABEL,
+        ErrorCode, InteractionPolicy, LEGACY_VALUE_LABEL, RANGE_LABEL, UIAElement, VALUE_LABEL,
         VALUE_WRITE_SUGGESTION, offered, rung,
     };
     use crate::actions::chain::{after_delivery, legacy_set_value, poll_until};
+    use crate::actions::edit_replace::{native_edit, replace_text};
 
     /// How long a Legacy `SetValue` gets to show the value before the write
     /// counts as acknowledged with no observed effect and ends the chain
@@ -50,8 +52,9 @@ mod imp {
         set_value_steps(element, "", policy, deadline)
     }
 
-    /// Writes `value` through ValuePattern or RangeValuePattern first, then
-    /// LegacyIAccessible `SetValue` as the fallback. None of them takes the
+    /// Writes `value` into a native edit control as an edit first, so the
+    /// control's owner sees a change, then through ValuePattern or
+    /// RangeValuePattern, then LegacyIAccessible `SetValue` as the fallback. None of them takes the
     /// foreground with the client's `AutoSetFocus` off (A31-5), so every
     /// policy runs the same order. Every delivery is verified by re-reading
     /// the value through the IsPassword gate.
@@ -89,6 +92,11 @@ mod imp {
             });
             Ok(DeliveryOutcome::observed(last.map_err(after_delivery)?))
         };
+        let edit = text_ok.then(|| native_edit(element)).flatten();
+        let mut replace = || match &edit {
+            Some(window) => observe(replace_text(window, value, deadline)?),
+            None => Ok(DeliveryOutcome::NotDelivered),
+        };
         let mut text = || observe(invoke_value_set(element, value)?);
         let mut range = || match parsed {
             Some(target) => observe(invoke_range_set(element, target)?),
@@ -96,6 +104,7 @@ mod imp {
         };
         agent_desktop_core::execute_chain(
             &mut offered([
+                rung(EDIT_REPLACE_LABEL, edit.is_some(), false, &mut replace),
                 rung(VALUE_LABEL, text_ok, false, &mut text),
                 rung(RANGE_LABEL, range_ok, false, &mut range),
                 rung(LEGACY_VALUE_LABEL, text_ok || range_ok, false, &mut legacy),

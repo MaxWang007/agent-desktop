@@ -64,7 +64,8 @@ pub use cursor_overlay::{
     CursorPhase, CursorPose, LABEL_FONT_POINTS, LABEL_PILL_HEIGHT, LABEL_PILL_MAX_WIDTH,
     LABEL_PILL_PADDING, LABEL_SHADOW_BLUR, LABEL_SHADOW_OFFSET, LABEL_SHADOW_OPACITY, LabelPill,
     MAX_CURSOR_IMAGE_BYTES, MAX_CURSOR_IMAGE_PATH_BYTES, MAX_CURSOR_IMAGE_PIXELS,
-    MAX_CURSOR_LABEL_BYTES, MAX_CURSOR_LABEL_WORDS, clamp_cursor_label, place_label,
+    MAX_CURSOR_LABEL_BYTES, MAX_CURSOR_LABEL_WORDS, RENDERER_IMAGE_STEM, RendererEvent,
+    RendererState, clamp_cursor_label, is_renderer_image_stem, place_label,
 };
 pub use input::clipboard_content::ClipboardContent;
 pub use input::clipboard_format::ClipboardFormat;
@@ -83,13 +84,14 @@ pub use input::text_chunk_progress::text_chunk_progress;
 pub use locator::containment_predicate::ContainmentPredicate;
 pub use locator::identity_predicate::IdentityPredicate;
 pub use locator::live_locator::{
-    EvidenceRequirements, IdentifierEvidence, LocatorCardinality, LocatorEvidence, LocatorField,
-    LocatorIdentifierStats, LocatorLimitStats, LocatorMaterialization, LocatorReadCounts,
-    LocatorReadHealth, LocatorReadStats, LocatorRefEvidence, LocatorResolution,
-    LocatorResolveRequest, LocatorSelection, LocatorSemanticReadStats, LocatorStats,
-    LocatorTraversalStats, ObservationBudget, ObservationMode, ObservationRequest, ObservationRoot,
-    ObservationSource, ObservedSubtree, ObservedTree, classify_query_result, evaluate_locator_tree,
-    incomplete_locator_error, require_unique, resolve_query,
+    EarlyStop, EarlyStopProgress, EvidenceRequirements, IdentifierEvidence, LocatorCardinality,
+    LocatorEvidence, LocatorField, LocatorIdentifierStats, LocatorLimitStats,
+    LocatorMaterialization, LocatorReadCounts, LocatorReadHealth, LocatorReadStats,
+    LocatorRefEvidence, LocatorResolution, LocatorResolveRequest, LocatorSelection,
+    LocatorSemanticReadStats, LocatorStats, LocatorTraversalStats, ObservationBudget,
+    ObservationMode, ObservationRequest, ObservationRoot, ObservationSource, ObservedSubtree,
+    ObservedTree, classify_query_result, evaluate_locator_tree, incomplete_locator_error,
+    require_unique, resolve_query,
 };
 pub use locator::state_predicate::StatePredicate;
 pub use locator::{
@@ -158,7 +160,7 @@ pub use system::launch_guidance::LaunchGuidance;
 pub use system::launch_refusal::already_running as launch_already_running;
 pub use system::operation_report::OperationReport;
 pub use system::operation_target::OperationTarget;
-pub use system::permission_report::PermissionReport;
+pub use system::permission_report::{PermissionReport, SessionAvailability};
 pub use system::permission_state::PermissionState;
 pub use system::process_id::ProcessId;
 pub use system::process_identity::ProcessIdentity;
@@ -189,6 +191,7 @@ pub use tree::node_match_context::NodeMatchContext;
 pub use tree::node_presentation::NodePresentation;
 pub use tree::point::Point;
 pub use tree::rect::Rect;
+pub use tree::renderer_accessibility::MAX_ACTIVATION_RETRY;
 pub use tree::renderer_kind::RendererKind;
 pub use tree::role::Role;
 pub use tree::search_text::normalize as normalize_search_text;

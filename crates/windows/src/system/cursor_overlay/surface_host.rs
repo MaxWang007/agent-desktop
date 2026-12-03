@@ -17,7 +17,7 @@
 use super::presentation::{Presentation, RestState};
 #[cfg(target_os = "windows")]
 use crate::system::cursor_overlay::{
-    animation, caret_mark::CaretMark, fade, monitors, render, reveal::Reveal, schedule,
+    animation, caret_mark::CaretMark, fade, geometry, monitors, render, reveal::Reveal, schedule,
     session_state, text, topology::DisplayTopology, window::OverlayWindow,
 };
 #[cfg(target_os = "windows")]
@@ -273,7 +273,7 @@ impl SurfaceHost {
                 &text_rect,
                 label,
                 [1.0, 1.0, 1.0],
-                LABEL_FONT_POINTS * self.presentation.style.size(),
+                LABEL_FONT_POINTS * geometry::LABEL_SCALE,
             );
         }
         if let Some(card) = composed.card_rect {

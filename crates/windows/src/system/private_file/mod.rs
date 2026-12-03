@@ -102,6 +102,14 @@ impl PrivateFileOps for WindowsPrivateFile {
         path::ensure_private_directory_chain(path)?;
         Ok(())
     }
+
+    fn directory_owned_by_current_user(
+        &self,
+        path: &Path,
+        _meta: &std::fs::Metadata,
+    ) -> std::io::Result<bool> {
+        path::directory_owned_by_eligible_principal(path)
+    }
 }
 
 /// The same bounded, no-follow, owner-checked read the private-file seam

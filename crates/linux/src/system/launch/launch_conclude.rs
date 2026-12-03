@@ -30,7 +30,7 @@ pub(super) fn conclude(
     let mut notes = Vec::new();
     let mut window = window;
     let mut facts = arrival.facts();
-    if !arrival.created() && (!options.env.is_empty() || options.cwd.is_some()) {
+    if arrival.reused_running_instance() && (!options.env.is_empty() || options.cwd.is_some()) {
         notes.push(
             "A running instance was used, so the environment and working directory of this launch were not applied.".to_owned(),
         );

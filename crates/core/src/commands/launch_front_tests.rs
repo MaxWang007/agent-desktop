@@ -77,7 +77,7 @@ impl SystemOps for Desk {
     }
 }
 
-fn run(policy: InteractionPolicy) -> (Value, Vec<String>) {
+fn run(policy: InteractionPolicy, options: LaunchOptions) -> (Value, Vec<String>) {
     let desk = Desk {
         now: Mutex::new(front("user", &["user"])),
         gave_back_to: Mutex::new(Vec::new()),
@@ -85,7 +85,7 @@ fn run(policy: InteractionPolicy) -> (Value, Vec<String>) {
     let value = execute(
         LaunchArgs {
             app: "Fixture".into(),
-            options: LaunchOptions::default(),
+            options,
         },
         &desk,
         policy,
@@ -96,14 +96,25 @@ fn run(policy: InteractionPolicy) -> (Value, Vec<String>) {
 
 #[test]
 fn a_headless_launch_whose_application_takes_the_focus_gives_it_back_and_says_so() {
-    let (value, gave_back_to) = run(InteractionPolicy::headless());
+    let (value, gave_back_to) = run(InteractionPolicy::headless(), LaunchOptions::default());
+    assert_eq!(value["focus_returned"], true);
+    assert_eq!(gave_back_to, ["user"]);
+}
+
+#[test]
+fn a_headed_launch_that_was_not_asked_to_activate_gives_the_focus_back() {
+    let (value, gave_back_to) = run(InteractionPolicy::headed(), LaunchOptions::default());
     assert_eq!(value["focus_returned"], true);
     assert_eq!(gave_back_to, ["user"]);
 }
 
 #[test]
 fn a_launch_that_may_take_the_focus_is_not_guarded() {
-    let (value, gave_back_to) = run(InteractionPolicy::headed());
+    let options = LaunchOptions {
+        activate: true,
+        ..LaunchOptions::default()
+    };
+    let (value, gave_back_to) = run(InteractionPolicy::headed(), options);
     assert!(value.get("focus_returned").is_none());
     assert!(gave_back_to.is_empty());
 }

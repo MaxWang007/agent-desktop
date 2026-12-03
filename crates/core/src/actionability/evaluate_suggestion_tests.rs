@@ -100,7 +100,11 @@ fn an_offscreen_only_visibility_failure_suggests_scroll_to() {
     );
     let suggestion = error.suggestion.unwrap();
     assert!(
-        suggestion.contains("Run 'scroll-to' on its ref first"),
+        suggestion.contains("run 'scroll-to' on its ref"),
+        "{suggestion}"
+    );
+    assert!(
+        suggestion.contains("open that first, because scrolling cannot reveal it"),
         "{suggestion}"
     );
     assert!(

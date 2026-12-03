@@ -259,8 +259,21 @@ pub(crate) fn is_showing(
 ) -> Result<bool, AdapterError> {
     let anchor = Anchor::Landmark(container_landmark(kind));
     let root = find_root(bus, deadline)?;
-    let located = locate_anchor(bus, &root, anchor, deadline)?;
-    Ok(showing_of(kind, &located))
+    match locate_anchor(bus, &root, anchor, deadline) {
+        Ok(located) => Ok(showing_of(kind, &located)),
+        Err(error) if kind == ShellKind::MessageList && is_unproven(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// A walk that enters only showing nodes finds no message list while the
+/// list is closed, which is the answer to whether it shows.
+fn is_unproven(error: &AdapterError) -> bool {
+    error.code == ErrorCode::ActionNotSupported
+        && error
+            .details
+            .as_ref()
+            .is_some_and(|details| details["kind"] == "shell_container_unproven")
 }
 
 /// Visibility belongs to the structurally identified container.

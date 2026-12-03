@@ -126,9 +126,29 @@ mod imp {
                 args.insert(0, OsString::from("-o"));
             }
             Ok(args)
+        })
+        .map_err(|error| {
+            let off_space =
+                !crate::system::window::window_spaces::on_another_space(&[i64::from(window_id)])
+                    .is_empty();
+            explain_off_space(error, off_space)
         })?;
         crate::system::window::window_resolve::resolve_capture_window(&verified, deadline)?;
         Ok(captured)
+    }
+
+    pub(super) fn explain_off_space(error: AdapterError, on_another_space: bool) -> AdapterError {
+        if error.code != ErrorCode::Internal || !on_another_space {
+            return error;
+        }
+        AdapterError::new(
+            ErrorCode::ActionFailed,
+            "The window is on another Space, which macOS does not capture",
+        )
+        .with_suggestion(
+            "Switch to the window's Space, then retry. A snapshot reads the window without switching.",
+        )
+        .with_platform_detail(error.message)
     }
 
     struct TempPng {

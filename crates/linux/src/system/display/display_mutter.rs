@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use agent_desktop_core::{AdapterError, Deadline};
+use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
 
@@ -18,8 +18,9 @@ const LOGICAL_LAYOUT: u32 = 1;
 pub(crate) const OPTIONAL_SLICE: Duration = Duration::from_millis(500);
 
 /// One logical monitor as Mutter reports it. The reply carries position,
-/// scale, the primary flag and the connectors driving it, but no size; the
-/// size is derived from the driving monitor's current mode.
+/// scale, transform, the primary flag and the connectors driving it, but no
+/// size; the size is derived from the driving monitor's current mode, turned by
+/// the transform and, in a logical layout, divided by the scale.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LogicalMonitor {
     pub(crate) x: i32,
@@ -51,6 +52,17 @@ fn logical_layout(properties: &Properties) -> bool {
         == Some(LOGICAL_LAYOUT)
 }
 
+/// Whether a monitor's transform trades its two dimensions, as a quarter turn
+/// does. `None` is a transform the reply does not describe, whose size would be
+/// a guess.
+fn trades_dimensions(transform: u32) -> Option<bool> {
+    match transform {
+        0 | 2 | 4 | 6 => Some(false),
+        1 | 3 | 5 | 7 => Some(true),
+        _ => None,
+    }
+}
+
 fn current_size(modes: &[Mode]) -> Option<(i32, i32)> {
     modes
         .iter()
@@ -58,29 +70,60 @@ fn current_size(modes: &[Mode]) -> Option<(i32, i32)> {
         .map(|mode| (mode.1, mode.2))
 }
 
-fn logical_size(monitors: &[Physical], specs: &[Spec], scale: f64, logical: bool) -> (i32, i32) {
-    let size = specs.iter().find_map(|spec| {
+fn monitor_size(monitors: &[Physical], specs: &[Spec]) -> Option<(i32, i32)> {
+    specs.iter().find_map(|spec| {
         let monitor = monitors.iter().find(|monitor| monitor.0.0 == spec.0)?;
         current_size(&monitor.1)
-    });
-    match size {
-        Some((width, height)) if logical && scale > 0.0 => (
-            (f64::from(width) / scale).round() as i32,
-            (f64::from(height) / scale).round() as i32,
-        ),
-        Some(size) => size,
-        None => (0, 0),
-    }
+    })
 }
 
-fn assemble(reply: Reply) -> Vec<LogicalMonitor> {
+/// The monitor's size on the desktop: its current mode's size, turned by the
+/// transform, then divided by the scale when the layout is logical. `None` is
+/// a transform this tool cannot turn, because the reply describes only the
+/// eight transforms of the Wayland protocol.
+fn desktop_size(
+    monitors: &[Physical],
+    specs: &[Spec],
+    scale: f64,
+    logical: bool,
+    transform: u32,
+) -> Option<(i32, i32)> {
+    let trades = trades_dimensions(transform)?;
+    let (width, height) = monitor_size(monitors, specs).unwrap_or((0, 0));
+    let (width, height) = match trades {
+        true => (height, width),
+        false => (width, height),
+    };
+    if !logical || scale <= 0.0 {
+        return Some((width, height));
+    }
+    Some((
+        (f64::from(width) / scale).round() as i32,
+        (f64::from(height) / scale).round() as i32,
+    ))
+}
+
+fn unknown_transform(transform: u32) -> AdapterError {
+    AdapterError::new(
+        ErrorCode::PlatformNotSupported,
+        format!("The compositor reports monitor transform {transform}, which this tool cannot turn"),
+    )
+    .with_suggestion(
+        "Set the monitor to one of the eight transforms Wayland defines, or read the layout with the compositor's own settings",
+    )
+    .with_details(serde_json::json!({ "reason": "monitor_transform", "transform": transform }))
+}
+
+fn assemble(reply: Reply) -> Result<Vec<LogicalMonitor>, AdapterError> {
     let (_, monitors, logical, properties) = reply;
     let layout_is_logical = logical_layout(&properties);
     logical
         .into_iter()
-        .map(|(x, y, scale, _, primary, specs, _)| {
-            let (width, height) = logical_size(&monitors, &specs, scale, layout_is_logical);
-            LogicalMonitor {
+        .map(|(x, y, scale, transform, primary, specs, _)| {
+            let (width, height) =
+                desktop_size(&monitors, &specs, scale, layout_is_logical, transform)
+                    .ok_or_else(|| unknown_transform(transform))?;
+            Ok(LogicalMonitor {
                 x,
                 y,
                 width,
@@ -88,12 +131,14 @@ fn assemble(reply: Reply) -> Vec<LogicalMonitor> {
                 scale,
                 primary,
                 connectors: specs.into_iter().map(|spec| spec.0).collect(),
-            }
+            })
         })
         .collect()
 }
 
-async fn get_current_state(session: Connection) -> Option<Vec<LogicalMonitor>> {
+async fn get_current_state(
+    session: Connection,
+) -> Option<Result<Vec<LogicalMonitor>, AdapterError>> {
     let reply = session
         .call_method(Some(SERVICE), PATH, Some(INTERFACE), "GetCurrentState", &())
         .await
@@ -114,18 +159,26 @@ fn open_session(
 }
 
 /// The compositor's logical monitor list, or `None` when the session bus has
-/// no Mutter answering it. Only the deadline itself is an error.
+/// no Mutter answering it. Only the deadline itself and a monitor this tool
+/// cannot turn are errors.
 pub(crate) fn logical_monitors(
     deadline: Deadline,
 ) -> Result<Option<Vec<LogicalMonitor>>, AdapterError> {
     let Some(session) = open_session(deadline, deadline)? else {
         return Ok(None);
     };
-    within(deadline, async { Ok(get_current_state(session).await) })
+    within(deadline, async {
+        match get_current_state(session).await {
+            Some(logical) => logical.map(Some),
+            None => Ok(None),
+        }
+    })
 }
 
 /// Like `logical_monitors`, but a Mutter that does not answer within `slice`
-/// is reported as absent instead of spending the caller's budget.
+/// is reported as absent instead of spending the caller's budget, and so is a
+/// reply this tool cannot turn: an X11 listing reads its bounds from RandR and
+/// takes only the scales from here.
 pub(crate) fn logical_monitors_within(
     deadline: Deadline,
     slice: Duration,
@@ -136,6 +189,11 @@ pub(crate) fn logical_monitors_within(
     within(deadline, async {
         Ok(within_slice(slice, get_current_state(session))
             .await
-            .flatten())
+            .flatten()
+            .and_then(Result::ok))
     })
 }
+
+#[cfg(test)]
+#[path = "display_mutter_tests.rs"]
+mod tests;

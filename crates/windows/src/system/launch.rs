@@ -11,8 +11,8 @@ use std::time::Duration;
 #[cfg(test)]
 use self::launch_attach::matching_processes;
 use self::launch_attach::prepare;
+use self::launch_packaged::LaunchTarget;
 use self::launch_watch::{Origin, Resident, Seen, Sighting, Target, Watch, observe_window};
-use super::app_ops::ProcessRow;
 use super::launch_path::{
     child_environment_block, image_file_name, launch_identifier, validate_launch_options,
 };
@@ -50,15 +50,21 @@ pub(crate) fn launch_app_impl(
     lease: InteractionLease,
 ) -> Result<LaunchResult, AdapterError> {
     let parent_deadline = lease.deadline();
+    match launch_packaged::launch_target(id) {
+        LaunchTarget::Packaged(app_id) => {
+            let deadline = launch_deadline(parent_deadline, options);
+            return launch_packaged::launch_packaged(app_id, options, deadline, lease);
+        }
+        LaunchTarget::ShellEntry => {
+            return Err(before_launch(launch_packaged::shell_entry_refusal(id)));
+        }
+        LaunchTarget::Path => {}
+    }
     let id = &launch_identifier(id).map_err(before_launch)?;
     validate_launch_options(options).map_err(before_launch)?;
-    let deadline = if options.timeout_ms == 0 {
-        parent_deadline
-    } else {
-        parent_deadline.capped(Duration::from_millis(options.timeout_ms))
-    };
+    let deadline = launch_deadline(parent_deadline, options);
     deadline.ensure_remaining().map_err(before_launch)?;
-    let (executable, attached) = prepare(id, options, deadline).map_err(before_launch)?;
+    let (executable, attached) = prepare(id, options, deadline, &lease).map_err(before_launch)?;
     if let Some(attached) = attached {
         return Ok(attached);
     }
@@ -76,6 +82,14 @@ pub(crate) fn launch_app_impl(
     let sighting = observe_window(&target, options, deadline)?;
     drop(lease);
     Ok(spawned_result(id, pid, token, sighting))
+}
+
+fn launch_deadline(parent: Deadline, options: &LaunchOptions) -> Deadline {
+    if options.timeout_ms == 0 {
+        parent
+    } else {
+        parent.capped(Duration::from_millis(options.timeout_ms))
+    }
 }
 
 const FINISHED_WITHOUT_WINDOW: &str = "The launched process exited and no window of it or of a process it started appeared. It may have handed its work to another process. Run 'list-windows' to find it.";
@@ -340,10 +354,10 @@ fn environment_block(overrides: &BTreeMap<String, String>) -> Result<Vec<u16>, A
     super::launch_path::environment_block(overrides)
 }
 
-fn ambiguous_apps(matches: &[ProcessRow]) -> AdapterError {
+fn ambiguous_apps(pids: &[ProcessId]) -> AdapterError {
     AdapterError::ambiguous_process_target(
         "More than one application instance matches the launch target",
-        &matches.iter().map(|row| row.pid).collect::<Vec<_>>(),
+        pids,
     )
 }
 
@@ -372,3 +386,9 @@ pub(crate) mod launch_attach;
 
 #[path = "launch_watch.rs"]
 mod launch_watch;
+
+#[path = "launch_packaged.rs"]
+mod launch_packaged;
+
+#[path = "launch_roots.rs"]
+mod launch_roots;

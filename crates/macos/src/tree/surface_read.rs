@@ -140,17 +140,30 @@ fn finish<T>(
 
 pub(crate) fn map_error(attribute: &str, error: i32) -> AdapterError {
     use accessibility_sys::{
-        kAXErrorAPIDisabled, kAXErrorCannotComplete, kAXErrorInvalidUIElement,
+        kAXErrorAPIDisabled, kAXErrorCannotComplete, kAXErrorIllegalArgument,
+        kAXErrorInvalidUIElement,
     };
 
-    let code = if error == kAXErrorAPIDisabled {
-        ErrorCode::PermDenied
+    let (code, suggestion) = if error == kAXErrorAPIDisabled {
+        (
+            ErrorCode::PermDenied,
+            "Grant Accessibility permission, then retry",
+        )
+    } else if error == kAXErrorInvalidUIElement || error == kAXErrorIllegalArgument {
+        (
+            ErrorCode::StaleRef,
+            "The element no longer exists. Run 'snapshot' to refresh, then retry with the updated ref.",
+        )
     } else if error == kAXErrorCannotComplete {
-        ErrorCode::Timeout
-    } else if error == kAXErrorInvalidUIElement {
-        ErrorCode::StaleRef
+        (
+            ErrorCode::Timeout,
+            "Retry after the application finishes updating its accessibility surfaces",
+        )
     } else {
-        ErrorCode::ActionFailed
+        (
+            ErrorCode::ActionFailed,
+            "Run 'snapshot' to read the current surfaces, then retry",
+        )
     };
     AdapterError::new(
         code,
@@ -163,7 +176,7 @@ pub(crate) fn map_error(attribute: &str, error: i32) -> AdapterError {
         "complete": false,
         "retryable": error == kAXErrorCannotComplete,
     }))
-    .with_suggestion("Retry after the application finishes updating its accessibility surfaces")
+    .with_suggestion(suggestion)
 }
 
 fn deadline_error() -> AdapterError {
@@ -196,6 +209,14 @@ mod tests {
         assert_eq!(details["complete"], false);
         assert_eq!(details["retryable"], false);
         assert_eq!(details["ax_error"], kAXErrorInvalidUIElement);
+        assert_eq!(
+            map_error("AXRole", accessibility_sys::kAXErrorIllegalArgument).code,
+            ErrorCode::StaleRef
+        );
+        let suggestion = map_error("AXRole", kAXErrorInvalidUIElement)
+            .suggestion
+            .unwrap();
+        assert!(suggestion.contains("snapshot"), "{suggestion}");
     }
 
     #[test]

@@ -146,3 +146,14 @@ fn every_settled_ref_refusal_refuses_a_retry() {
         assert!(!error.permits_retry_by_default(), "{kind}");
     }
 }
+
+#[test]
+fn identical_twins_advice_never_sends_a_read_to_a_headed_click() {
+    let advice = identity_twins(&entry_with_role("button"))
+        .suggestion
+        .unwrap();
+    assert!(!advice.contains("--headed"), "{advice}");
+    assert!(!advice.contains("Every snapshot refuses"), "{advice}");
+    assert!(advice.contains("fresh snapshot"), "{advice}");
+    assert!(advice.contains("states on its node"), "{advice}");
+}

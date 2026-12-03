@@ -237,6 +237,7 @@ fn a_clipped_sidebar_row_never_receives_a_click_outside_its_viewport() {
                         client_id: 7,
                         shadow: (0, 0, 0, 0),
                         hidden: false,
+                        scale: 1,
                     },
                 ),
                 node: Some(Extents {

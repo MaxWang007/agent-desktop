@@ -7,11 +7,12 @@ use agent_desktop_core::{
     system::launch_options::LaunchOptions,
 };
 
-use super::super::app_ops::{ProcessRow, process_snapshot};
 use super::super::process_identity;
+use super::super::process_table::{ProcessRow, process_snapshot};
 use super::super::window::window_ops::list_windows_live;
 use super::after_launch;
 use super::launch_attach::{image_of, same_file};
+use super::launch_roots::started_ms_of;
 
 const POLL_START: Duration = Duration::from_millis(50);
 const POLL_LIMIT: Duration = Duration::from_millis(250);
@@ -98,6 +99,14 @@ pub(super) fn window_ids(deadline: Deadline) -> Option<HashSet<String>> {
         .map(|windows| windows.into_iter().map(|window| window.id).collect())
 }
 
+/// The pids that own an agent-facing window now, or `None` when the desktop
+/// could not be read.
+pub(super) fn windowed_pids(deadline: Deadline) -> Option<HashSet<u32>> {
+    list_windows_live(&all_windows(), deadline)
+        .ok()
+        .map(|windows| windows.into_iter().map(|window| window.pid.get()).collect())
+}
+
 fn all_windows() -> WindowFilter {
     WindowFilter {
         focused_only: false,
@@ -134,13 +143,6 @@ pub(super) fn descendants(
         .into_iter()
         .map(ProcessId::new)
         .collect()
-}
-
-fn started_ms_of(pid: u32) -> Option<u64> {
-    process_identity::ProcessIdentity::capture(ProcessId::new(pid))
-        .ok()
-        .flatten()
-        .map(process_identity::ProcessIdentity::started_unix_ms)
 }
 
 fn live_descendants(root: ProcessId, since_ms: u64) -> Option<Vec<ProcessId>> {

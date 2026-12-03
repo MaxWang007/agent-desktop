@@ -106,6 +106,7 @@ pub(crate) fn guarded_deferred<T>(
         });
         let signal = SignalOnDrop::new(&returned, guard.thread().clone());
         let value = command(&mark);
+        shared.close_attribution();
         drop(signal);
         (value, guard.join().ok())
     });
@@ -200,7 +201,9 @@ impl DispatchMark {
     /// The process the command turned out to act on, known once it returns: a
     /// launch that attached to or was forwarded to a running instance names
     /// that instance. Its windows are the target's for the rest of the watch,
-    /// whatever its executable is called.
+    /// whatever its executable is called. Until this is called, a window that
+    /// was already open may still be the launched instance's, so the guard
+    /// does not take the user's focus for a switch the launch made.
     pub(crate) fn learn_target(&self, pid: u32) {
         self.shared.learn(pid);
     }
@@ -229,6 +232,7 @@ fn keep_watching(
     ends: &Ends<'_>,
     shared: &FrontShared,
 ) -> (FrontGuardState, FrontGuardMachine) {
+    let mut listed_for = None;
     loop {
         let end = ends.at(watch.settle);
         let settled = end.is_some_and(|end| Instant::now() >= end);
@@ -238,6 +242,12 @@ fn keep_watching(
             match read(adapter) {
                 Ok(view) => {
                     shared.prefetch(adapter, &view);
+                    let windows_of = [view.focused.as_ref(), view.top.as_ref()]
+                        .map(|window| window.map(|window| window.pid));
+                    if listed_for != Some(windows_of) {
+                        listed_for = Some(windows_of);
+                        shared.list_descendants(adapter);
+                    }
                     Sighting::Front(view)
                 }
                 Err(_) => Sighting::Unreadable,

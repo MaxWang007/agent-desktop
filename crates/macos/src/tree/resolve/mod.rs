@@ -139,7 +139,9 @@ fn resolve_locator_anchor_once(
     let started = Instant::now();
     crate::tree::locator_deadline::remaining(deadline)?;
     let mut read_context = ResolveReadContext::new(deadline);
-    if let Some(result) = token_resolution(entry, deadline, &mut read_context, started) {
+    if let Some(result) = token_resolution(entry, deadline, &mut read_context, started)
+        && !token_is_dead(&result)
+    {
         return result;
     }
     let roots = match anchor_roots(entry, base, &mut read_context) {
@@ -162,6 +164,17 @@ fn resolve_locator_anchor_once(
         "locator_anchor_path",
         true,
     )
+}
+
+/// A locator anchor names its element by recorded path, so a retained object
+/// the application destroyed does not end the resolution: the path is walked
+/// and the caller confirms the landed element against the recorded identity.
+#[cfg(target_os = "macos")]
+fn token_is_dead(result: &Result<NativeHandle, AdapterError>) -> bool {
+    result
+        .as_ref()
+        .err()
+        .is_some_and(agent_desktop_core::refs::resolve_errors::is_dead_element_token)
 }
 
 /// The element a locator-anchor path starts from: the live base the previous
@@ -283,6 +296,7 @@ pub(super) mod resolve_search;
 pub(super) mod resolve_source_app;
 pub(crate) mod retained;
 pub(super) mod retained_resolve;
+pub(super) mod retained_token;
 mod retained_window;
 #[cfg(test)]
 #[path = "resolve_tests.rs"]

@@ -32,6 +32,7 @@ pub unsafe extern "C" fn ad_close_app(
         let adapter = crate::adapter::acquire_adapter!(adapter);
         match agent_desktop_core::commands::close_app::execute(
             agent_desktop_core::commands::close_app::CloseAppArgs {
+                window_id: None,
                 app: id_str,
                 force,
                 policy: agent_desktop_core::InteractionPolicy::headless(),

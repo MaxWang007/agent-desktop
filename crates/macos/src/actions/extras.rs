@@ -1,5 +1,5 @@
 #[cfg(target_os = "macos")]
-use agent_desktop_core::{AdapterError, Deadline, ErrorCode, InteractionPolicy};
+use agent_desktop_core::{AdapterError, Deadline, DeliveryOutcome, ErrorCode, InteractionPolicy};
 
 #[cfg(target_os = "macos")]
 use crate::tree::AXElement;
@@ -10,13 +10,16 @@ pub(crate) fn select_value(
     value: &str,
     policy: InteractionPolicy,
     deadline: Deadline,
-) -> Result<bool, AdapterError> {
+) -> Result<DeliveryOutcome, AdapterError> {
     prepare(element, deadline)?;
     let role = crate::actions::ax_helpers::element_role(element, deadline)?;
     match select_role_family(role.as_deref()) {
-        Some("value_or_menu") => select_combobox(element, value, policy, deadline),
+        Some("value_or_menu") => {
+            select_combobox(element, value, policy, deadline).map(|verified| DeliveryOutcome::observed(Some(verified)))
+        }
         Some("menu") => {
             crate::actions::select::select_menu::select_from_menu(element, value, policy, deadline)
+                .map(|verified| DeliveryOutcome::observed(Some(verified)))
         }
         Some("collection") => {
             crate::actions::select::select_menu::select_collection_item(element, value, deadline)

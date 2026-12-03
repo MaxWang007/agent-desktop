@@ -151,3 +151,9 @@ fn a_cell_whose_press_takes_the_foreground_declares_it_on_the_write_rung() {
     assert_eq!(labels(&rungs), ["CellEditorWrite"]);
     assert_eq!(rungs[0].effects, [Effect::FocusSteal]);
 }
+
+#[test]
+fn a_click_never_dispatches_open_on_a_member_of_a_selectable_collection() {
+    assert!(!super::click_may_dispatch_open(true));
+    assert!(super::click_may_dispatch_open(false));
+}

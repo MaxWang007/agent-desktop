@@ -53,13 +53,26 @@ fn ax_read_errors_distinguish_absent_unknown_and_permission_denied() {
         )
         .unwrap()
     );
-    for error in [kAXErrorCannotComplete, kAXErrorInvalidUIElement] {
-        let classified =
-            crate::tree::resolve::resolve_ax_read::classify_ax_read(error, "AXIdentifier")
-                .unwrap_err();
-        assert_eq!(classified.code, ErrorCode::AppUnresponsive);
-        assert_eq!(classified.details.unwrap()["complete"], false);
-    }
+    let busy = crate::tree::resolve::resolve_ax_read::classify_ax_read(
+        kAXErrorCannotComplete,
+        "AXIdentifier",
+    )
+    .unwrap_err();
+    assert_eq!(busy.code, ErrorCode::AppUnresponsive);
+    assert_eq!(busy.details.unwrap()["complete"], false);
+    let destroyed = crate::tree::resolve::resolve_ax_read::classify_ax_read(
+        kAXErrorInvalidUIElement,
+        "AXIdentifier",
+    )
+    .unwrap_err();
+    assert_eq!(destroyed.code, ErrorCode::StaleRef);
+    assert!(destroyed.suggestion.unwrap().contains("snapshot"));
+    let removed = crate::tree::resolve::resolve_ax_read::classify_ax_read(
+        accessibility_sys::kAXErrorIllegalArgument,
+        "AXIdentifier",
+    )
+    .unwrap_err();
+    assert_eq!(removed.code, ErrorCode::StaleRef);
     let denied = crate::tree::resolve::resolve_ax_read::classify_ax_read(
         kAXErrorAPIDisabled,
         "AXIdentifier",

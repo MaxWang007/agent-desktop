@@ -84,6 +84,10 @@ pub(crate) fn window_op_impl(
     };
     evidence.verify_stored().map_err(before_write)?;
     ensure_window_is_pumping(handle).map_err(before_write)?;
+    super::window_op_capability::ensure_window_capability(
+        super::window_op_capability::window_style(handle),
+        &op,
+    )?;
     if matches!(op, WindowOp::Restore) {
         restore_permitted(window_is_minimized(handle), policy).map_err(before_write)?;
     }

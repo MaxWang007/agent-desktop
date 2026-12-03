@@ -15,6 +15,7 @@ fn the_walk_issues_no_banned_call() {
             ("walker.rs", include_str!("walker.rs")),
             ("walker_enumerate.rs", include_str!("walker_enumerate.rs")),
             ("walker_source.rs", include_str!("walker_source.rs")),
+            ("walker_climb.rs", include_str!("walker_climb.rs")),
             ("walker_tests.rs", include_str!("walker_tests.rs")),
             ("walker_fake.rs", include_str!("walker_fake.rs")),
             (

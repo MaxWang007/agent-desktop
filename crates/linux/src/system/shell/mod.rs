@@ -18,6 +18,7 @@ pub(crate) mod kinds;
 pub(crate) mod light;
 pub(crate) mod live_state;
 pub(crate) mod open;
+mod reach;
 mod registry;
 pub(crate) mod search;
 mod tray_tree;
@@ -26,17 +27,17 @@ pub(crate) mod window_gate;
 #[cfg(test)]
 mod fake_tree;
 
-const SUPPORT_BUDGET_MS: u64 = 3_000;
+const SUPPORT_BUDGET_MS: u64 = 1_000;
 
-/// The shell kinds this session can present, as snapshot surfaces.
+/// The shell kinds this session can present, as snapshot surfaces. The
+/// answer comes from the shell's presence alone: finding each container
+/// reads the shell tree, which the shell answers one call at a time, and a
+/// container that is not open is no reason to hide its surface.
 pub(crate) fn supported(bus: &SharedBus) -> Vec<SnapshotSurface> {
     let Ok(deadline) = Deadline::after(SUPPORT_BUDGET_MS) else {
         return Vec::new();
     };
     kinds::advertised(&detect::detect(bus, deadline))
-        .into_iter()
-        .filter(|surface| resolve_surface(bus, *surface, deadline).is_ok())
-        .collect()
 }
 
 /// The answer for a gnome-shell process that this session's accessibility
@@ -69,7 +70,7 @@ fn unknown_kind_error(surface: SnapshotSurface) -> AdapterError {
             surface.as_str()
         ),
     )
-    .with_suggestion("Use system-tray, action-center or quick-settings")
+    .with_suggestion("Use system-tray or action-center")
     .with_disposition(DeliverySemantics::not_delivered())
 }
 
@@ -106,7 +107,7 @@ pub(crate) fn open_surface(
             ErrorCode::InvalidArgs,
             "The taskbar surface is not offered: no stock shell shows a dock",
         )
-        .with_suggestion("Open system-tray, action-center or quick-settings instead")
+        .with_suggestion("Open system-tray or action-center instead")
         .with_disposition(DeliverySemantics::not_delivered()));
     }
     open::open(bus, kind, policy, lease).map(|(window, how)| how.opening(window))
@@ -125,7 +126,7 @@ pub(crate) fn observe_shell(
             "The shell surface changed before it could be observed",
         ));
     }
-    let mut inner = *request;
+    let mut inner = request.clone();
     inner.surface = SnapshotSurface::Window;
     let root = ObservationRoot::Window(window);
     if kinds::kind_of(request.surface) == Some(kinds::ShellKind::Tray) {

@@ -163,3 +163,21 @@ fn a_click_selects_through_the_parent_only_for_a_table_cell_with_no_action_of_it
     ));
     assert!(!click_selects_through_parent(None, false, Some(true)));
 }
+
+#[test]
+fn activate_on_a_table_cell_is_the_row_activation_and_never_the_selecting_click() {
+    use crate::tree::vocabulary::role_numbers::{PUSH_BUTTON, TABLE_CELL};
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    assert!(!carries_click_verb(Some(TABLE_CELL), &names(&["activate"])));
+    assert!(!carries_click_verb(
+        Some(TABLE_CELL),
+        &names(&["Activate", "edit"])
+    ));
+    assert!(carries_click_verb(Some(TABLE_CELL), &names(&["click"])));
+    assert!(carries_click_verb(
+        Some(TABLE_CELL),
+        &names(&["activate", "press"])
+    ));
+    assert!(carries_click_verb(Some(PUSH_BUTTON), &names(&["activate"])));
+    assert!(!carries_click_verb(Some(PUSH_BUTTON), &names(&["edit"])));
+}

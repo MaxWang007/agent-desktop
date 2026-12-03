@@ -187,3 +187,44 @@ fn visible_without_bounds_agrees_with_the_visibility_gate_for_every_state() {
         }
     }
 }
+
+fn report_for(
+    role: &str,
+    available: &[&str],
+    action: Action,
+) -> crate::actionability::ActionabilityReport {
+    let mut shown = evidence(Some(false), Some(rect()));
+    shown.state.role = role.to_string();
+    shown.available_actions = available.iter().map(|name| (*name).to_owned()).collect();
+    let request = ActionRequest::headed(action);
+    let hash = shown.bounds.and_then(|bounds| bounds.bounds_hash());
+    build_report(
+        StabilityExpectation::permissive(hash),
+        &shown,
+        &request,
+        None,
+        crate::Deadline::standard().expect("a deadline"),
+    )
+    .expect("a report")
+}
+
+#[test]
+fn an_advertised_type_text_capability_makes_a_group_or_document_editable_for_typing_only() {
+    for role in ["group", "document"] {
+        let typing = report_for(role, &["TypeText"], Action::TypeText("hello".into()));
+        assert!(typing.actionable, "{role} advertises TypeText");
+
+        for action in [Action::SetValue("hello".into()), Action::Clear] {
+            let report = report_for(role, &["TypeText"], action);
+            assert!(!report.actionable, "{role} advertises no SetValue");
+            assert!(
+                report
+                    .checks
+                    .iter()
+                    .any(|check| check.check == "editable"
+                        && check.status == ActionabilityStatus::Fail),
+                "{role} must fail the editable check"
+            );
+        }
+    }
+}

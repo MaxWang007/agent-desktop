@@ -184,7 +184,8 @@ pub(crate) fn focus_window_impl(
     let identity = crate::system::process::process_identity::require_core(
         &agent_desktop_core::ProcessIdentity::new(window.pid, instance),
     )?;
-    let element = crate::system::window::window_resolve::window_element_for_info(window, deadline)?;
+    let element =
+        crate::system::window::window_resolve::window_element_for_command(window, deadline)?;
     let focused = focus_identity(identity, deadline)?;
     crate::system::window::window_ops::raise_window(&element, deadline).map_err(|error| {
         crate::actions::DeliveryTracker::from_delivered_units(usize::from(focused)).annotate(error)

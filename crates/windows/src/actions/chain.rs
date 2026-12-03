@@ -28,7 +28,7 @@ use crate::tree::properties::property_ids::TreeProperty;
 #[cfg(target_os = "windows")]
 use crate::tree::properties::read_one;
 #[cfg(target_os = "windows")]
-use uiautomation::patterns::{UIInvokePattern, UILegacyIAccessiblePattern, UISelectionItemPattern};
+use uiautomation::patterns::{UILegacyIAccessiblePattern, UISelectionItemPattern};
 
 pub(crate) const INVOKE_LABEL: &str = "InvokePattern.Invoke";
 pub(crate) const LEGACY_LABEL: &str = "LegacyIAccessible.DoDefaultAction";
@@ -96,18 +96,6 @@ pub(crate) fn invoke_available(element: &UIAElement) -> bool {
     read_one(element, TreeProperty::InvokeAvailable).flag() == Some(true)
 }
 
-/// Invokes `InvokePattern` and classifies the write.
-#[cfg(target_os = "windows")]
-pub(crate) fn invoke_pattern_delivered(element: &UIAElement) -> Result<bool, AdapterError> {
-    match element.0.get_pattern::<UIInvokePattern>() {
-        Ok(pattern) => match pattern.invoke() {
-            Ok(()) => classify_success(),
-            Err(error) => classify_write("Invoke", INVOKE_LABEL, &error),
-        },
-        Err(error) => classify_write("get_pattern", INVOKE_LABEL, &error),
-    }
-}
-
 /// Whether the element names a LegacyIAccessible default action.
 #[cfg(target_os = "windows")]
 pub(crate) fn legacy_default_action_available(element: &UIAElement) -> bool {
@@ -164,6 +152,80 @@ pub(crate) fn legacy_refusal_is_absent(hresult: i32, element_enabled: Option<boo
     hresult == UIA_E_ELEMENTNOTENABLED && element_enabled == Some(true)
 }
 
+/// Classifies a LegacyIAccessible write that failed, reading the bridge's
+/// refusal on an enabled element as an absent route before the write
+/// classifier sees it.
+#[cfg(target_os = "windows")]
+pub(crate) fn classify_legacy_write(
+    operation: &str,
+    api: &'static str,
+    failure: UiaFailure,
+    element_enabled: Option<bool>,
+) -> Result<bool, AdapterError> {
+    if let UiaFailure::Hresult(hresult) = failure
+        && legacy_refusal_is_absent(hresult, element_enabled)
+    {
+        return Ok(false);
+    }
+    crate::actions::mutation::classify_write_failure(operation, api, failure)
+}
+
+/// A pattern press the chain runs and how its failures are classified.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    Invoke,
+    LegacyDefaultAction,
+}
+
+#[cfg(target_os = "windows")]
+impl Press {
+    pub(crate) fn operation(self) -> &'static str {
+        match self {
+            Self::Invoke => "Invoke",
+            Self::LegacyDefaultAction => "DoDefaultAction",
+        }
+    }
+
+    pub(crate) fn api(self) -> &'static str {
+        match self {
+            Self::Invoke => INVOKE_LABEL,
+            Self::LegacyDefaultAction => LEGACY_LABEL,
+        }
+    }
+
+    /// The element's enabled flag, read only for a Legacy press because only
+    /// its refusal rule consults it.
+    pub(crate) fn element_enabled(self, element: &UIAElement) -> Option<bool> {
+        match self {
+            Self::LegacyDefaultAction => read_one(element, TreeProperty::IsEnabled).flag(),
+            Self::Invoke => None,
+        }
+    }
+
+    /// Classifies a press that ran and failed. A Legacy press on an enabled
+    /// element reports its refusal as an absent route, the same rule the
+    /// synchronous Legacy writes apply, so the click chain moves on instead of
+    /// stopping with an error. The press runs on a worker, so the refusal
+    /// arrives as the worker's error rather than from a direct call.
+    pub(crate) fn classify(
+        self,
+        failure: UiaFailure,
+        element_enabled: Option<bool>,
+    ) -> Result<bool, AdapterError> {
+        match self {
+            Self::LegacyDefaultAction => {
+                classify_legacy_write(self.operation(), self.api(), failure, element_enabled)
+            }
+            Self::Invoke => crate::actions::mutation::classify_write_failure(
+                self.operation(),
+                self.api(),
+                failure,
+            ),
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn legacy_write(
     element: &UIAElement,
@@ -177,17 +239,12 @@ fn legacy_write(
     };
     match call(&pattern) {
         Ok(()) => classify_success(),
-        Err(error) => match failure_of(&error) {
-            UiaFailure::Hresult(hresult)
-                if legacy_refusal_is_absent(
-                    hresult,
-                    read_one(element, TreeProperty::IsEnabled).flag(),
-                ) =>
-            {
-                Ok(false)
-            }
-            _ => classify_write(operation, api, &error),
-        },
+        Err(error) => classify_legacy_write(
+            operation,
+            api,
+            failure_of(&error),
+            read_one(element, TreeProperty::IsEnabled).flag(),
+        ),
     }
 }
 

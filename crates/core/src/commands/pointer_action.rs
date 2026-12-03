@@ -2,8 +2,9 @@ use crate::{
     AppError,
     adapter::PlatformAdapter,
     commands::helpers::load_ref_entry,
+    commands::point_resolve::resolve_pinned_ref,
     context::CommandContext,
-    refs::{RefEntry, resolve_saved_ref::resolve_saved_ref},
+    refs::RefEntry,
     wait::deadline::{POLL_INTERVAL, STABILITY_POLL_INTERVAL},
 };
 use serde_json::{Value, json};
@@ -39,7 +40,7 @@ fn resolve_point_from_entry(
         allow_scroll,
         verify_receives_events,
     } = request;
-    let mut handle = resolve_saved_ref(adapter, entry, deadline, lease).inspect_err(|err| {
+    let mut handle = resolve_pinned_ref(adapter, entry, deadline, lease).inspect_err(|err| {
         let _ = context.trace_lazy("ref.resolve.error", || {
             json!({
                 "ref": ref_id,
@@ -76,7 +77,7 @@ fn resolve_point_from_entry(
             .into());
         };
         adapter.scroll_into_view(&handle, context.physical_input_policy(), lease)?;
-        handle = resolve_saved_ref(adapter, entry, deadline, Some(lease))?;
+        handle = resolve_pinned_ref(adapter, entry, deadline, Some(lease))?;
         let observation = adapter.observe_pointer(&handle, deadline)?;
         bounds = observation.bounds;
         states = observation.states;
@@ -118,6 +119,7 @@ fn resolve_point_from_entry(
         x: bounds.x + bounds.width / 2.0,
         y: bounds.y + bounds.height / 2.0,
     };
+    super::point_resolve::require_point_on_display(adapter, &point, deadline)?;
     if verify_receives_events {
         crate::actionability::require_receives_events(&handle, point.clone(), adapter, deadline)?;
     }
@@ -311,7 +313,7 @@ fn scroll_point_target(
 ) -> Result<(), AppError> {
     let lease = adapter.acquire_interaction_lease(deadline)?;
     focus_point_under_lease(args, &lease, adapter, context)?;
-    let handle = resolve_saved_ref(adapter, entry, deadline, Some(&lease))?;
+    let handle = resolve_pinned_ref(adapter, entry, deadline, Some(&lease))?;
     adapter.scroll_into_view(&handle, context.physical_input_policy(), &lease)?;
     Ok(())
 }

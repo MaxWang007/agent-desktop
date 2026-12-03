@@ -140,11 +140,11 @@ Reserved name for pressing and holding a button. It never sends input.
 agent-desktop --headed mouse-down --xy 500,300 [--button NAME] [--modifiers NAME]...
 ```
 
-The first failing check decides the error: a bad argument is `INVALID_ARGS`; headless is `POLICY_DENIED` (`not_delivered`); Linux Wayland is `ACTION_NOT_SUPPORTED` with cause `wayland_session`; everywhere else, `--headed` ends in `ACTION_NOT_SUPPORTED`, `mouse-down is unavailable in stateless mode`, with a disposition of `not_delivered` and no event sent. Use [`mouse-click`](#mouse-click) or [`drag`](#drag).
+`mouse-down` always ends in `ACTION_NOT_SUPPORTED`, `mouse-down is unavailable in stateless mode`, with a disposition of `not_delivered` and no event sent. The refusal comes before any headed or session check, so `--headed` does not change it and the suggestion does not point to it. A bad argument is still `INVALID_ARGS`. Use [`mouse-click`](#mouse-click) or [`drag`](#drag).
 
 ## mouse-up
 
-Reserved name for releasing a held button. It fails closed through the same checks as [`mouse-down`](#mouse-down).
+Reserved name for releasing a held button. It fails closed the same way as [`mouse-down`](#mouse-down).
 
 ```bash
 agent-desktop --headed mouse-up --xy 500,300

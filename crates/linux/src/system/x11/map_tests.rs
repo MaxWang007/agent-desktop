@@ -240,3 +240,137 @@ fn a_title_matching_neither_name_or_another_process_finds_no_client() {
         ClientMatch::NoClient
     );
 }
+
+mod process_fallback {
+    use super::*;
+
+    const SELF_PID: u32 = 10;
+
+    fn at() -> Option<Extents> {
+        Some(Extents {
+            x: 100,
+            y: 120,
+            width: 320,
+            height: 237,
+        })
+    }
+
+    fn other_place() -> Option<Extents> {
+        Some(Extents {
+            x: 5,
+            y: 5,
+            width: 5,
+            height: 5,
+        })
+    }
+
+    #[derive(Clone, Copy)]
+    enum Title {
+        Equal,
+        Different,
+        Empty,
+    }
+
+    fn expected(
+        same_pid: &[bool],
+        title: Title,
+        placed: &[bool],
+        window_place: bool,
+    ) -> ClientMatch {
+        let exact: Vec<u32> = same_pid
+            .iter()
+            .enumerate()
+            .filter(|(_, same)| **same)
+            .map(|(index, _)| index as u32 + 1)
+            .collect();
+        if matches!(title, Title::Equal) && exact.len() < 2 {
+            return exact
+                .first()
+                .map_or(ClientMatch::NoClient, |only| ClientMatch::One(*only));
+        }
+        let at_place: Vec<u32> = exact
+            .iter()
+            .copied()
+            .filter(|id| window_place && placed[*id as usize - 1])
+            .collect();
+        if let [only] = at_place.as_slice() {
+            return ClientMatch::One(*only);
+        }
+        if matches!(title, Title::Different) {
+            return ClientMatch::NoClient;
+        }
+        if matches!(title, Title::Equal) {
+            return ClientMatch::Several(exact);
+        }
+        match exact.as_slice() {
+            [] => ClientMatch::NoClient,
+            [only] => ClientMatch::One(*only),
+            _ => ClientMatch::Several(exact),
+        }
+    }
+
+    #[test]
+    fn a_window_whose_title_no_client_carries_is_found_by_process_and_place_or_refused() {
+        let mut cases = 0;
+        for count in 0..=3usize {
+            for pid_bits in 0..(1u32 << count) {
+                for place_bits in 0..(1u32 << count) {
+                    for title in [Title::Equal, Title::Different, Title::Empty] {
+                        for window_place in [true, false] {
+                            let same_pid: Vec<bool> =
+                                (0..count).map(|i| pid_bits & (1 << i) != 0).collect();
+                            let placed: Vec<bool> =
+                                (0..count).map(|i| place_bits & (1 << i) != 0).collect();
+                            let clients: Vec<X11Client> = (0..count)
+                                .map(|i| {
+                                    let pid = if same_pid[i] { SELF_PID } else { 99 };
+                                    let name = match title {
+                                        Title::Equal => "Win",
+                                        _ => "Other",
+                                    };
+                                    let y = if placed[i] { 157 } else { 400 + i as i32 };
+                                    client(i as u32 + 1, pid, name, y, 37)
+                                })
+                                .collect();
+                            let wanted = match title {
+                                Title::Empty => "",
+                                _ => "Win",
+                            };
+                            let extents = if window_place { at() } else { other_place() };
+                            let found =
+                                match_client(&frame(SELF_PID, wanted, extents, true), &clients);
+                            let model = expected(&same_pid, title, &placed, window_place);
+                            assert_eq!(
+                                found, model,
+                                "count {count} pid {pid_bits} place {place_bits} at {window_place}"
+                            );
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 2 * 3 * (1 + 4 + 16 + 64));
+    }
+
+    #[test]
+    fn a_help_window_with_no_accessible_title_finds_its_only_client() {
+        let clients = [client(1, SELF_PID, "Help", 157, 37)];
+        assert_eq!(
+            match_client(&frame(SELF_PID, "", None, true), &clients),
+            ClientMatch::One(1)
+        );
+    }
+
+    #[test]
+    fn two_same_process_clients_with_no_place_match_are_ambiguous() {
+        let clients = [
+            client(1, SELF_PID, "Help", 157, 37),
+            client(2, SELF_PID, "Index", 400, 37),
+        ];
+        assert_eq!(
+            match_client(&frame(SELF_PID, "", other_place(), true), &clients),
+            ClientMatch::Several(vec![1, 2])
+        );
+    }
+}

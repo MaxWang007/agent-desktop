@@ -89,15 +89,16 @@ fn a_clicked_row_that_reads_selected_is_delivered_and_verified() {
 }
 
 #[test]
-fn a_clicked_row_that_stays_unselected_is_a_write_ignored_failure() {
+fn a_clicked_row_that_stays_unselected_is_delivered_unverified() {
     let reads = Cell::new(0);
     let clicks = Clicks::new(false);
-    let error = click_until_selected(&row(), &clicks, short(), answers(&reads, vec![Some(false)]))
-        .expect_err("not selected");
+    let result = click_until_selected(&row(), &clicks, short(), answers(&reads, vec![Some(false)]))
+        .expect("a click whose row never reads selected proves nothing either way");
     assert_eq!(clicks.count.get(), 1);
-    assert_eq!(error.code, ErrorCode::ActionFailed);
-    assert_eq!(error.disposition, DeliverySemantics::delivered_unverified());
-    assert_eq!(error.details.expect("details")["cause"], "write_ignored");
+    assert_eq!(
+        result.disposition().delivery(),
+        DeliveryDisposition::DeliveredUnverified
+    );
 }
 
 #[test]

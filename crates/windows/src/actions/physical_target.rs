@@ -102,7 +102,7 @@ pub(crate) fn read_click_bounds(element: &UIAElement) -> Result<Rect, AdapterErr
                 Err(
                     AdapterError::new(ErrorCode::ActionFailed, "Element has zero-size bounds")
                         .with_suggestion(
-                            "Element may be hidden or off-screen. Try 'scroll-to' first.",
+                            "Element has no visible area. Open the tab, menu or disclosure that holds it, or run 'scroll-to' if it is in a scrolled area, then take a fresh snapshot.",
                         ),
                 )
             } else {

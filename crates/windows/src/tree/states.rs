@@ -108,6 +108,7 @@ pub fn resolve_states(
 
     if properties.gated_flag(TreeProperty::SelectionItemIsSelected) == Some(true) {
         states.push(state::SELECTED.to_string());
+        push_chosen_radio(role, &mut states);
     }
     if properties.gated_flag(TreeProperty::ValueIsReadOnly) == Some(true) {
         states.push(state::READONLY.to_string());
@@ -145,6 +146,19 @@ fn push_toggle_state(properties: &ElementProperties, role: &str, states: &mut Ve
             TOGGLE_STATE_INDETERMINATE => states.push(state::INDETERMINATE.to_string()),
             _ => {}
         }
+    }
+}
+
+/// A chosen radio button is `checked`, as macOS reports it from the control's
+/// value. A radio advertises `SelectionItem`, not Toggle, so its chosen state
+/// is the selection; a Toggle-pattern radio already carries `checked`.
+fn push_chosen_radio(role: &str, states: &mut Vec<String>) {
+    let chosen_radio = matches!(
+        agent_desktop_core::Role::from_token(role),
+        agent_desktop_core::Role::RadioButton
+    );
+    if chosen_radio && !states.iter().any(|existing| existing == state::CHECKED) {
+        states.push(state::CHECKED.to_string());
     }
 }
 

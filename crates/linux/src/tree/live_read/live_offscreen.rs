@@ -262,6 +262,7 @@ fn apply_popup(placed: &mut Placement, popup: Option<crate::system::x11::PopupWi
         hidden: false,
         client_origin: (popup.bounds.x, popup.bounds.y),
         shadow: (0, 0, 0, 0),
+        scale: 1,
     });
 }
 

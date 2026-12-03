@@ -5,4 +5,6 @@ pub(crate) struct WindowX11State {
     pub(crate) hidden: bool,
     pub(crate) client_origin: (i32, i32),
     pub(crate) shadow: (i32, i32, i32, i32),
+    /// The whole factor from the frame's window coordinates to X11 pixels.
+    pub(crate) scale: i32,
 }

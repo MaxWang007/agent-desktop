@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 
 fn win(id: &str, pid: u32) -> FrontWindow {
@@ -21,7 +24,13 @@ fn prior() -> FrontView {
 fn machine() -> FrontGuardMachine {
     FrontGuardMachine::new(
         prior(),
-        Box::new(|window, is_new| is_new && window.pid == 900),
+        Box::new(|window, is_new| {
+            if is_new && window.pid == 900 {
+                Ownership::Ours
+            } else {
+                Ownership::NotOurs
+            }
+        }),
     )
 }
 
@@ -78,7 +87,16 @@ fn a_switch_to_an_old_window_beats_a_new_window_on_top() {
 
 #[test]
 fn an_old_window_of_the_targeted_process_that_takes_the_focus_is_returned() {
-    let mut guard = FrontGuardMachine::new(prior(), Box::new(|window, _| window.pid == 100));
+    let mut guard = FrontGuardMachine::new(
+        prior(),
+        Box::new(|window, _| {
+            if window.pid == 100 {
+                Ownership::Ours
+            } else {
+                Ownership::NotOurs
+            }
+        }),
+    );
     let now = view("other", "other", &["user", "other"]);
     assert_eq!(
         guard.sight(Sighting::Front(now)),
@@ -92,6 +110,45 @@ fn a_prior_window_that_closed_is_not_returned_to() {
     let now = view("other", "other", &["other"]);
     assert_eq!(guard.sight(Sighting::Front(now)), Step::Done);
     assert_eq!(guard.state(), FrontGuardState::Clean);
+}
+
+fn focused_on(id: &str, pid: u32) -> FrontView {
+    FrontView {
+        focused: Some(win(id, pid)),
+        top: Some(win(id, pid)),
+        windows: vec!["user".into(), "other".into(), id.into()],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_prior_window_that_may_still_be_the_targets_keeps_the_watch_until_it_is_known() {
+    let attributed = Arc::new(AtomicBool::new(false));
+    let known = Arc::clone(&attributed);
+    let mut before = prior();
+    before.windows.push("back".into());
+    let mut guard = FrontGuardMachine::new(
+        before,
+        Box::new(move |window, _| {
+            if window.pid != 700 {
+                return Ownership::NotOurs;
+            }
+            if known.load(Ordering::SeqCst) {
+                Ownership::Ours
+            } else {
+                Ownership::Unattributed
+            }
+        }),
+    );
+    let now = focused_on("back", 700);
+    assert_eq!(guard.sight(Sighting::Front(now.clone())), Step::Poll);
+    assert_eq!(guard.state(), FrontGuardState::Watching);
+    assert!(!guard.is_over());
+    attributed.store(true, Ordering::SeqCst);
+    assert_eq!(
+        guard.sight(Sighting::Front(now)),
+        Step::Return(win("back", 700))
+    );
 }
 
 #[test]
@@ -174,7 +231,7 @@ fn the_budget_of_give_backs_is_shared_across_intrusions() {
 
 #[test]
 fn a_guard_with_nobody_focused_before_the_command_has_nothing_to_return_to() {
-    let mut guard = FrontGuardMachine::new(FrontView::default(), Box::new(|_, _| true));
+    let mut guard = FrontGuardMachine::new(FrontView::default(), Box::new(|_, _| Ownership::Ours));
     let now = view("n1", "n1", &["n1"]);
     assert_eq!(guard.sight(Sighting::Front(now)), Step::Done);
     assert_eq!(guard.state(), FrontGuardState::Clean);
@@ -212,7 +269,11 @@ fn a_new_window_that_becomes_owned_while_it_holds_the_focus_is_returned() {
     let mut guard = FrontGuardMachine::new(
         prior(),
         Box::new(move |window, is_new| {
-            is_new && window.pid == 500 && known.load(std::sync::atomic::Ordering::SeqCst)
+            if is_new && window.pid == 500 && known.load(std::sync::atomic::Ordering::SeqCst) {
+                Ownership::Ours
+            } else {
+                Ownership::NotOurs
+            }
         }),
     );
     assert_eq!(
@@ -234,6 +295,51 @@ fn a_new_window_the_user_opened_on_top_is_not_an_intruder() {
         Step::Poll
     );
     assert_eq!(guard.state(), FrontGuardState::Watching);
+}
+
+fn relaunching(learned: Arc<AtomicBool>) -> FrontGuardMachine {
+    let mut before = prior();
+    before.windows.push("back".into());
+    FrontGuardMachine::new(
+        before,
+        Box::new(move |window, is_new| {
+            let known = learned.load(Ordering::SeqCst);
+            if known && window.pid == 700 {
+                Ownership::Ours
+            } else if known || is_new {
+                Ownership::NotOurs
+            } else {
+                Ownership::Unattributed
+            }
+        }),
+    )
+}
+
+#[test]
+fn a_user_switch_before_the_launch_is_named_ends_the_watch() {
+    let learned = Arc::new(AtomicBool::new(false));
+    let mut guard = relaunching(Arc::clone(&learned));
+    let switched = view("other", "other", &["user", "other", "back"]);
+    assert_eq!(guard.sight(Sighting::Front(switched)), Step::Poll);
+    let raised = focused_on("back", 700);
+    assert_eq!(guard.sight(Sighting::Front(raised.clone())), Step::Poll);
+    learned.store(true, Ordering::SeqCst);
+    assert_eq!(guard.sight(Sighting::Front(raised)), Step::Done);
+    assert!(guard.is_over());
+    assert_eq!(guard.state(), FrontGuardState::Clean);
+}
+
+#[test]
+fn a_launch_that_raises_its_own_prior_window_is_returned() {
+    let learned = Arc::new(AtomicBool::new(false));
+    let mut guard = relaunching(Arc::clone(&learned));
+    let raised = focused_on("back", 700);
+    assert_eq!(guard.sight(Sighting::Front(raised.clone())), Step::Poll);
+    learned.store(true, Ordering::SeqCst);
+    assert_eq!(
+        guard.sight(Sighting::Front(raised)),
+        Step::Return(win("back", 700))
+    );
 }
 
 #[test]

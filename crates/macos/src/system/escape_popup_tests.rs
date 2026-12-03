@@ -333,3 +333,42 @@ fn a_close_that_cannot_be_read_back_is_unverified() {
     );
     assert_eq!(result.steps[0].verified, Some(false));
 }
+
+fn search_limit() -> AdapterError {
+    AdapterError::new(
+        ErrorCode::AppUnresponsive,
+        "Accessibility surface search exceeded its node budget",
+    )
+    .with_details(serde_json::json!({ "kind": "surface_search_limit", "complete": false }))
+}
+
+#[test]
+fn a_window_search_cut_at_its_node_limit_reads_as_no_surface_there_and_the_process_is_searched() {
+    let mut surfaces = surfaces_split(None, Some("app-menu"));
+    surfaces.lookups.window_error = Some(search_limit());
+
+    let result = close_with(&surfaces, &process(), Some(&window()))
+        .unwrap()
+        .expect("the process surface");
+
+    assert_eq!(
+        *surfaces.recorder.looked_in.borrow(),
+        ["window:W1", "process:42"]
+    );
+    assert_eq!(*surfaces.recorder.cancelled.borrow(), Some("app-menu"));
+    assert_eq!(
+        result.disposition(),
+        DeliverySemantics::delivered_verified()
+    );
+}
+
+#[test]
+fn a_window_search_cut_at_its_node_limit_with_no_process_surface_closes_nothing() {
+    let mut surfaces = surfaces_split(None, None);
+    surfaces.lookups.window_error = Some(search_limit());
+
+    let outcome = close_with(&surfaces, &process(), Some(&window())).unwrap();
+
+    assert!(outcome.is_none());
+    assert_eq!(*surfaces.recorder.cancelled.borrow(), None);
+}

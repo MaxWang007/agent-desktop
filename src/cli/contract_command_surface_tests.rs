@@ -36,6 +36,7 @@ const NON_COMMAND_MODULES: &[&str] = &[
     "wait_predicate",
     "wait_scheduler",
     "wait_surface",
+    "wait_app_surface",
     "wait_test_support",
     "wait_text_match",
     "wait_timeout",

@@ -7,7 +7,8 @@ use crate::system::x11::control::control_error::ControlError;
 use crate::system::x11::window::toplevel::Toplevel;
 use crate::system::x11::window::window_kind::WindowKind;
 
-const RESIDENT: &str = "The app has no open window and may stay resident after its last window closes. Use --force to end the process.";
+const NO_WINDOW: &str = "The app has no open window and may stay resident after its last window closes. Use --force to end the process.";
+const EXITING: &str = "The close request was delivered and every window of the app closed, but the process is still exiting or stays resident. Do not use --force yet: run 'wait --event app-terminated --app <name>' to watch the exit, or 'list-apps' to see whether it is gone. Use --force only if it stays after that wait.";
 const PROMPT: &str = "A prompt, such as one asking to save, may be open. Answer it in the app, or use --force, which discards unsaved work.";
 const FORCE: &str =
     "Retry with --force to end the process without a close request; it discards unsaved work.";
@@ -89,7 +90,7 @@ pub(super) fn windowless(request: &Request<'_>) -> AdapterError {
             request.pid
         ),
     )
-    .with_suggestion(RESIDENT)
+    .with_suggestion(NO_WINDOW)
     .with_details(json!({ "app": request.name, "pid": request.pid }))
 }
 
@@ -204,7 +205,7 @@ pub(super) fn waited_out(
         let dialogs = dialogs_in(windows);
         details["windows_remaining"] = json!(windows.len() - dialogs);
         details["dialogs"] = json!(dialogs);
-        error = error.with_suggestion(if windows.is_empty() { RESIDENT } else { PROMPT });
+        error = error.with_suggestion(if windows.is_empty() { EXITING } else { PROMPT });
     }
     error
         .with_details(details)

@@ -1,7 +1,7 @@
 use super::incomplete_error::IncompleteLocator;
 use super::{LocatorResolution, ObservationRequest, ObservationRoot, ObservedNode, ObservedTree};
 use crate::{
-    AdapterError, AppError, ErrorCode, IdentityMatch, adapter::PlatformAdapter,
+    AdapterError, AppError, ErrorCode, IdentityMatch, RefEntryIdentity, adapter::PlatformAdapter,
     locator::LocatorQuery, refs::RefEntry, refs::RefMap,
 };
 use serde_json::json;
@@ -113,17 +113,23 @@ pub(super) fn selected_matches(
                 .error()
                 .into());
             }
+            let anchor = anchor_for_hydration(&preliminary, observed.nodes.get(index));
             if node.evidence.role.known().map(String::as_str)
                 != Some(preliminary.identity.role.as_str())
-                || !anchor_matches(&preliminary, node, proven)
+                || !anchor_matches(&anchor, node, proven)
             {
                 return Err(changed_during_hydration().into());
             }
+            let landed = super::materialize::ref_entry(node, &hydrated.source, query);
             let mut entry = RefEntry {
-                identity: preliminary.identity.clone(),
-                ..super::materialize::ref_entry(node, &hydrated.source, query)
+                identity: RefEntryIdentity {
+                    retained_object: landed.identity.retained_object.clone(),
+                    ..preliminary.identity.clone()
+                },
+                ..landed
             };
             entry.scope.chain = preliminary.scope.chain.clone();
+            record_text_beside_grid_position(&mut entry, node);
             let name = node.evidence.name.meaningful_string().unwrap_or_default();
             let value = node.evidence.value.meaningful_string();
             let screen_bounds = super::materialize::screen_bounds(&node.evidence);
@@ -156,6 +162,32 @@ pub(super) fn selected_matches(
     }
     resolution.refmap = Some(refmap);
     Ok(())
+}
+
+/// A grid position says where a cell sits, not which cell it is, so every
+/// hydrated grid cell records the text hydration read beside its address.
+fn record_text_beside_grid_position(entry: &mut RefEntry, node: &ObservedNode) {
+    let positioned = entry
+        .identity
+        .native_id
+        .as_ref()
+        .is_some_and(|identifier| identifier.kind == crate::IdentifierKind::GridCell);
+    if !positioned {
+        return;
+    }
+    if entry.identity.name.is_none() {
+        entry.identity.name = crate::refs::ref_identity::recorded_name(
+            node.evidence.name.meaningful_string(),
+            node.evidence.identifiers.name_is_borrowed(),
+            entry.identity.native_id.as_ref(),
+        );
+    }
+    if entry.identity.value.is_none() {
+        entry.identity.value = node.evidence.value.meaningful_string();
+    }
+    if entry.identity.description.is_none() {
+        entry.identity.description = node.evidence.description.meaningful_string();
+    }
 }
 
 fn record_match(
@@ -213,6 +245,27 @@ pub(super) fn geometry_complete(
     }
 }
 
+/// Keeps a role-only grid-cell anchor from treating unread initial text as a
+/// blank cell before hydration reads and records that cell's text.
+fn anchor_for_hydration(preliminary: &RefEntry, initial: Option<&ObservedNode>) -> RefEntry {
+    let mut anchor = preliminary.clone();
+    let grid_text_unread = crate::refs::ref_identity::element_token(preliminary).is_some()
+        && preliminary
+            .identity
+            .native_id
+            .as_ref()
+            .is_some_and(|id| id.kind == crate::IdentifierKind::GridCell)
+        && initial.is_some_and(|node| {
+            node.evidence.name.is_unknown()
+                || node.evidence.value.is_unknown()
+                || node.evidence.description.is_unknown()
+        });
+    if grid_text_unread {
+        anchor.identity.native_id = None;
+    }
+    anchor
+}
+
 /// Whether the landed element is the one the anchored entry names.
 ///
 /// An entry the whole-window read proved unique must match the full predicate
@@ -221,6 +274,29 @@ pub(super) fn geometry_complete(
 /// alone. Every other entry, and a proven one that also records identity or
 /// geometry, keeps those comparisons too.
 fn anchor_matches(preliminary: &RefEntry, node: &ObservedNode, proven: bool) -> bool {
+    let saved_token = crate::refs::ref_identity::element_token(preliminary);
+    if saved_token.is_some_and(|saved| {
+        node.evidence
+            .identifiers
+            .element_token()
+            .is_some_and(|live| {
+                crate::refs::ref_identity::tokens_match(preliminary, saved, live)
+                    == IdentityMatch::Match
+            })
+    }) {
+        return crate::refs::ref_identity::identity_match(
+            preliminary,
+            &node.evidence.name,
+            &node.evidence.value,
+            &node.evidence.description,
+            &node.evidence.identifiers,
+        ) == IdentityMatch::Match;
+    }
+    let mut untokened = preliminary.clone();
+    if saved_token.is_some() {
+        untokened.identity.retained_object = None;
+    }
+    let preliminary = &untokened;
     let geometry = &node.evidence.ref_evidence;
     let actual_bounds_hash = match preliminary.geometry.bounds_space.unwrap_or_default() {
         crate::BoundsSpace::Window => &geometry.window_bounds,

@@ -46,6 +46,7 @@ pub(crate) fn project(extents: Option<Extents>, displays: Option<&[Extents]>) ->
             hidden: cannot_show,
             client_origin: (0, 0),
             shadow: (0, 0, 0, 0),
+            scale: 1,
         }),
         ..Placement::default()
     }

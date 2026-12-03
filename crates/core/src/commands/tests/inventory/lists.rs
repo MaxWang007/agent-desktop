@@ -86,6 +86,7 @@ golden_test!(
         ]);
         let args = list_surfaces::ListSurfacesArgs {
             app: Some("Notes".into()),
+            window_id: None,
         };
         list_surfaces::execute(
             args,

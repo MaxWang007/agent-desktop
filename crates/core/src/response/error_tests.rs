@@ -143,5 +143,25 @@ fn an_ambiguous_process_name_names_a_remedy_that_exists() {
         .suggestion
         .unwrap();
     assert!(!hint.contains("no pid or instance flag"), "{hint}");
-    assert!(hint.contains("Quit all but one"), "{hint}");
+    assert!(!hint.to_lowercase().contains("quit"), "{hint}");
+    assert!(!hint.contains("repeat the command"), "{hint}");
+    assert!(hint.contains("launch takes no instance selector"), "{hint}");
+    assert!(
+        !hint.contains("ref"),
+        "launch has no ref to disambiguate with: {hint}"
+    );
+}
+
+#[test]
+fn the_shared_lookup_ambiguity_never_tells_an_agent_to_quit_an_instance() {
+    let pids = [crate::ProcessId::new(10), crate::ProcessId::new(11)];
+    let hint =
+        AdapterError::ambiguous_process_target_with_details("two", &pids, serde_json::json!({}))
+            .suggestion
+            .unwrap();
+    assert!(!hint.to_lowercase().contains("quit"), "{hint}");
+    assert!(
+        hint.contains("--window-id") && hint.contains("list-windows"),
+        "{hint}"
+    );
 }

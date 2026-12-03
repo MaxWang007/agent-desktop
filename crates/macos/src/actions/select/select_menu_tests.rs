@@ -32,7 +32,7 @@ fn menu_items_are_pressed_without_setting_selected_first() {
         false,
         || {
             selected_calls.set(selected_calls.get() + 1);
-            Ok(Some(true))
+            Ok(DeliveryOutcome::NotDelivered)
         },
         || {
             press_calls.set(press_calls.get() + 1);
@@ -41,7 +41,10 @@ fn menu_items_are_pressed_without_setting_selected_first() {
     )
     .expect("menu candidate delivery");
 
-    assert!(!verified);
+    assert_eq!(
+        verified,
+        DeliveryOutcome::Delivered(DeliveryObservation::Unverified)
+    );
     assert_eq!(selected_calls.get(), 0);
     assert_eq!(press_calls.get(), 1);
 }
@@ -64,7 +67,10 @@ fn collection_selection_falls_back_to_press_when_selected_write_fails() {
     )
     .expect("press fallback");
 
-    assert!(!verified);
+    assert_eq!(
+        verified,
+        DeliveryOutcome::Delivered(DeliveryObservation::Unverified)
+    );
     assert_eq!(press_calls.get(), 1);
 }
 
@@ -136,4 +142,21 @@ fn a_menu_read_that_fails_after_the_press_leaves_the_selection_unverified() {
         .unwrap()
     );
     assert!(menu_closed_after_press(|| Ok(false), deadline).unwrap());
+}
+
+#[test]
+fn a_collection_item_already_selected_sends_nothing_and_reports_satisfied() {
+    let presses = Cell::new(0);
+    let outcome = deliver_candidate(
+        true,
+        || Ok(DeliveryOutcome::Satisfied),
+        || {
+            presses.set(presses.get() + 1);
+            Ok(true)
+        },
+    )
+    .expect("already selected");
+
+    assert_eq!(outcome, DeliveryOutcome::Satisfied);
+    assert_eq!(presses.get(), 0);
 }

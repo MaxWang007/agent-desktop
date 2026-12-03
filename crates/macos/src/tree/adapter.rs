@@ -277,4 +277,17 @@ impl ObservationOps for MacOSAdapter {
             Err(AdapterError::not_supported("get_element_bounds"))
         }
     }
+
+    fn session_availability(&self) -> Option<agent_desktop_core::SessionAvailability> {
+        Some(crate::system::permissions::session_availability())
+    }
+
+    fn explain_failure(&self, error: AdapterError) -> AdapterError {
+        crate::system::permissions::explain_failure(error)
+    }
+
+    fn app_is_frontmost(&self, pid: u32, deadline: Deadline) -> Option<bool> {
+        let pid = i32::try_from(pid).ok()?;
+        crate::system::focus::is_app_frontmost(pid, deadline).ok()
+    }
 }

@@ -1,9 +1,7 @@
 use super::*;
 use crate::tree::AXElement;
 use crate::tree::resolve::resolve_classify::classify_candidates;
-use crate::tree::resolve::resolve_roots::{
-    require_unique_window_number_match, source_window_number, source_window_scope_required,
-};
+use crate::tree::resolve::resolve_roots::{source_window_number, source_window_scope_required};
 use crate::tree::resolve::resolve_search::{
     find_entry_by_path, incomplete_traversal_error, walk_finite_path,
 };
@@ -110,14 +108,6 @@ fn source_window_number_parses_only_canonical_ids() {
         source_window_number(&entry(None, Some("w--1"), None, None)),
         None
     );
-}
-
-#[test]
-fn duplicate_ax_window_bridge_matches_are_ambiguous() {
-    let error = require_unique_window_number_match(2, 42).unwrap_err();
-
-    assert_eq!(error.code, ErrorCode::AmbiguousTarget);
-    assert_eq!(error.details.unwrap()["candidate_count"], 2);
 }
 
 #[test]
@@ -278,4 +268,17 @@ fn based_anchor_with_a_foreign_base_handle_is_a_stale_ref_not_a_refusal() {
     .expect("a base that is not an AX element cannot anchor a path");
 
     assert_eq!(error.code, ErrorCode::StaleRef);
+}
+
+#[test]
+fn only_a_dead_token_lets_a_locator_anchor_walk_its_path() {
+    let entry = entry(Some(1), Some("w-1"), None, None);
+    let stale = |reason| {
+        Err(agent_desktop_core::refs::resolve_errors::element_token_stale(&entry, reason, None))
+    };
+    assert!(token_is_dead(&stale("dead")));
+    assert!(!token_is_dead(&stale("role")));
+    assert!(!token_is_dead(&stale("window")));
+    assert!(!token_is_dead(&Ok(NativeHandle::new(1u8))));
+    assert!(!token_is_dead(&Err(AdapterError::timeout("read"))));
 }

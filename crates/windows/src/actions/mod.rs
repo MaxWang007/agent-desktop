@@ -1,11 +1,14 @@
 pub(crate) mod chain;
 pub(crate) mod click;
 pub(crate) mod click_container;
+pub(crate) mod click_disclosure;
 pub(crate) mod disclosure;
 pub(crate) mod dispatch;
+pub(crate) mod edit_replace;
 pub(crate) mod envelope_parity;
 pub(crate) mod focus;
 pub(crate) mod input_envelope_parity;
+pub(crate) mod invoke_dispatch;
 pub(crate) mod mutation;
 pub(crate) mod native_message;
 #[cfg(target_os = "windows")]

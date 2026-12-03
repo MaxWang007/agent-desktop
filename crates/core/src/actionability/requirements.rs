@@ -27,7 +27,7 @@ impl ActionabilityRequirements {
             | Action::Check
             | Action::Uncheck
             | Action::Scroll(_, _) => Self::new(true, true, true, false, false),
-            Action::ScrollTo => Self::new(false, true, false, false, false),
+            Action::ScrollTo => Self::new(false, false, false, false, false),
             Action::SetFocus | Action::PressKey(_) | Action::KeyDown(_) | Action::KeyUp(_) => {
                 Self::new(false, false, false, false, false)
             }

@@ -54,7 +54,9 @@ pub(crate) fn list_windows_until(
                 let mut windows = windows_from_records_with_focus(
                     records,
                     filter.focused_only,
-                    |pid| crate::system::window::window_ax_state::read_until(pid, deadline),
+                    |pid, hidden| {
+                        crate::system::window::window_ax_state::read_until(pid, hidden, deadline)
+                    },
                     crate::system::process::process_identity::matches_instance,
                 )?;
                 narrow_to_real_windows(&mut windows);
@@ -84,7 +86,7 @@ pub(crate) fn focused_window_until(deadline: Deadline) -> Result<Option<WindowIn
     let windows = windows_from_records_with_focus(
         records,
         true,
-        |owner| crate::system::window::window_ax_state::read_until(owner, deadline),
+        |owner, hidden| crate::system::window::window_ax_state::read_until(owner, hidden, deadline),
         crate::system::process::process_identity::matches_instance,
     )?;
     if focused_application_pid(deadline)? != Some(pid) {
@@ -130,15 +132,17 @@ fn require_running_app(
 fn focus_state(
     ax_state: &mut impl FnMut(
         i32,
+        &[i64],
     ) -> Result<
         crate::system::window::window_ax_state::WindowAxState,
         AdapterError,
     >,
     pid: i32,
+    hidden: &[i64],
     focused_only: bool,
     has_visible_window: bool,
 ) -> Result<crate::system::window::window_ax_state::WindowAxState, AdapterError> {
-    match ax_state(pid) {
+    match ax_state(pid, hidden) {
         Ok(state) => Ok(state),
         Err(_) if !focused_only && has_visible_window => {
             Ok(crate::system::window::window_ax_state::WindowAxState {
@@ -159,6 +163,19 @@ fn visible_window_pids(records: &[cg_window::WindowRecord]) -> rustc_hash::FxHas
         .collect()
 }
 
+fn hidden_numbers_by_pid(
+    records: &[cg_window::WindowRecord],
+) -> std::collections::HashMap<i32, Vec<i64>> {
+    let mut hidden = std::collections::HashMap::new();
+    for record in records.iter().filter(|record| !record.visible) {
+        hidden
+            .entry(record.pid)
+            .or_insert_with(Vec::new)
+            .push(record.window_number);
+    }
+    hidden
+}
+
 fn narrow_to_real_windows(windows: &mut Vec<WindowInfo>) {
     windows.retain(|window| window.state.visible == Some(true) || window.state.minimized.is_some());
 }
@@ -172,7 +189,9 @@ pub(crate) fn exact_window_for_pid_until(
     let mut windows = windows_from_records_with_focus(
         records,
         false,
-        |owner_pid| crate::system::window::window_ax_state::read_until(owner_pid, deadline),
+        |owner_pid, hidden| {
+            crate::system::window::window_ax_state::read_until(owner_pid, hidden, deadline)
+        },
         |owner_pid, instance| {
             crate::system::process::process_identity::matches_instance(owner_pid, instance)
         },
@@ -209,6 +228,7 @@ fn windows_from_records_with_focus(
     focused_only: bool,
     mut ax_state: impl FnMut(
         i32,
+        &[i64],
     ) -> Result<
         crate::system::window::window_ax_state::WindowAxState,
         AdapterError,
@@ -220,6 +240,7 @@ fn windows_from_records_with_focus(
         .filter(|record| record.window_number > 0)
         .collect::<Vec<_>>();
     let visible_pids = visible_window_pids(&candidates);
+    let hidden_by_pid = hidden_numbers_by_pid(&candidates);
     let mut title_counts = std::collections::HashMap::new();
     for record in &candidates {
         *title_counts
@@ -253,6 +274,7 @@ fn windows_from_records_with_focus(
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(focus_state(
                 &mut ax_state,
                 record.pid,
+                &hidden_by_pid.get(&record.pid).cloned().unwrap_or_default(),
                 focused_only,
                 visible_pids.contains(&record.pid),
             )?),

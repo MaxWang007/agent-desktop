@@ -81,6 +81,7 @@ mod type_text_interval_verify;
 pub mod uncheck;
 pub mod version;
 pub mod wait;
+pub(crate) mod wait_app_surface;
 pub(crate) mod wait_element;
 pub(crate) mod wait_event;
 pub(crate) mod wait_event_filter;

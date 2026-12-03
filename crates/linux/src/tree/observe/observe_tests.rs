@@ -263,7 +263,7 @@ fn a_request_deeper_than_the_raw_limit_is_rejected_before_any_walk() {
     let id = window_id::encode(":1.7", "/a").expect("encodes");
     let window = window(id);
     let mut bad = request();
-    bad.max_logical_depth = 60;
+    bad.max_logical_depth = agent_desktop_core::ObservationRequest::MAX_RAW_DEPTH + 1;
     let error = observe_plain(ObservationRoot::Window(&window), &bad, |_, _, _| {
         panic!("the walk must not start")
     })

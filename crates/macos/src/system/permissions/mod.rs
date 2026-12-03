@@ -4,11 +4,6 @@ const ACCESSIBILITY_SUGGESTION: &str = "Run agent-desktop permissions --guide. I
 const SCREEN_RECORDING_SUGGESTION: &str = "Run agent-desktop permissions --guide. It opens System Settings > Privacy & Security > Screen Recording with a guide that shows which app to drag into the list: the app that launches agent-desktop, such as Terminal, iTerm, or Codex. If macOS lists the built binary separately, add that binary too.";
 pub(crate) const AUTOMATION_SUGGESTION: &str = "Open System Settings > Privacy & Security > Automation and allow the app that launches agent-desktop, such as Terminal, iTerm, or Codex, to control System Events. If macOS lists the built binary separately, add that binary too.";
 
-const NO_ERR: i32 = 0;
-const PROC_NOT_FOUND: i32 = -600;
-const ERR_AE_EVENT_NOT_PERMITTED: i32 = -1743;
-const ERR_AE_EVENT_WOULD_REQUIRE_USER_CONSENT: i32 = -1744;
-
 #[cfg(target_os = "macos")]
 mod imp {
     use accessibility_sys::{
@@ -122,6 +117,7 @@ pub(crate) fn request_report(deadline: Deadline) -> Result<PermissionReport, Ada
     request_report_with(
         deadline,
         crate::system::permissions::permission_helper::request,
+        &mut automation_request::SystemAutomation,
         report,
     )
 }
@@ -132,23 +128,20 @@ fn request_report_with(
         crate::system::permissions::permission_operation::PermissionOperation,
         Deadline,
     ) -> Result<bool, AdapterError>,
+    automation: &mut impl automation_request::AutomationEnvironment,
     report: impl FnOnce(Deadline) -> Result<PermissionReport, AdapterError>,
 ) -> Result<PermissionReport, AdapterError> {
+    use crate::system::permissions::permission_operation::PermissionOperation;
     deadline.ensure_remaining()?;
-    let _ = request(
-        crate::system::permissions::permission_operation::PermissionOperation::Accessibility,
-        deadline,
-    )?;
+    let session = automation.session();
+    if !session.is_available() {
+        return Err(session_probe::unavailable_error(session));
+    }
+    let _ = request(PermissionOperation::Accessibility, deadline)?;
     deadline.ensure_remaining()?;
-    let _ = request(
-        crate::system::permissions::permission_operation::PermissionOperation::ScreenRecording,
-        deadline,
-    )?;
+    let _ = request(PermissionOperation::ScreenRecording, deadline)?;
     deadline.ensure_remaining()?;
-    let _ = request(
-        crate::system::permissions::permission_operation::PermissionOperation::Automation,
-        deadline,
-    )?;
+    automation_request::request(automation, deadline)?;
     deadline.ensure_remaining()?;
     report(deadline)
 }
@@ -196,19 +189,22 @@ fn automation_report_state() -> PermissionState {
 }
 
 pub(crate) fn map_automation_probe(status: i32) -> PermissionState {
-    match status {
-        NO_ERR => PermissionState::Granted,
-        ERR_AE_EVENT_NOT_PERMITTED => PermissionState::Denied {
-            suggestion: AUTOMATION_SUGGESTION.into(),
-        },
-        PROC_NOT_FOUND | ERR_AE_EVENT_WOULD_REQUIRE_USER_CONSENT => PermissionState::Unknown,
-        _ => PermissionState::Unknown,
-    }
+    automation_request::AutomationProbe::from_status(status).report_state()
 }
 
+pub(crate) fn session_availability() -> agent_desktop_core::SessionAvailability {
+    session_probe::read()
+}
+
+pub(crate) fn explain_failure(error: AdapterError) -> AdapterError {
+    session_probe::explain(error, session_probe::read)
+}
+
+pub(crate) mod automation_request;
 pub(crate) mod permission_guide;
 pub(crate) mod permission_helper;
 pub(crate) mod permission_operation;
+pub(crate) mod session_probe;
 #[cfg(test)]
 #[path = "permissions_tests.rs"]
 mod tests;

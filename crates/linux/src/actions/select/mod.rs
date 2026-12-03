@@ -222,7 +222,9 @@ fn select_through(
             mechanism: StepMechanism::SemanticApi,
             run: Box::new(move || {
                 let reply = super::select::select_index::write(holder, verified_node);
-                deliver(reply).and_then(unchanged_is_ignored)
+                deliver(reply)
+                    .map(select_verify::state_write_is_unproven)
+                    .and_then(unchanged_is_ignored)
             }),
         });
     }

@@ -21,6 +21,27 @@ use agent_desktop_core::DeliveryOutcome;
 
 pub(crate) const COMBO_SELECT_LABEL: &str = "Win32.CB_SETCURSEL";
 
+pub(crate) const MAX_COMBO_CLIMB: usize = 3;
+
+/// The nearest ancestor of `start`, at most `limit` levels up, that
+/// `answers` accepts. The item, its list and the combo are three levels.
+pub(crate) fn climb_to_owner<N>(
+    start: N,
+    mut parent_of: impl FnMut(&N) -> Option<N>,
+    mut answers: impl FnMut(&N) -> bool,
+    limit: usize,
+) -> Option<N> {
+    let mut current = start;
+    for _ in 0..limit {
+        let parent = parent_of(&current)?;
+        if answers(&parent) {
+            return Some(parent);
+        }
+        current = parent;
+    }
+    None
+}
+
 const CBS_OWNERDRAWFIXED: u32 = 0x0010;
 const CBS_OWNERDRAWVARIABLE: u32 = 0x0020;
 const CBS_HASSTRINGS: u32 = 0x0200;
@@ -57,16 +78,44 @@ mod imp {
         GetParent, GetWindowLongPtrW, PostMessageW, WM_COMMAND,
     };
 
-    /// The element's window when it is a native combo box of the element's
-    /// verified process.
+    /// The native combo box of the element's verified process that the
+    /// element's window belongs to. A combo's list window answers
+    /// `GetComboBoxInfo` like the combo itself, so the answer's own combo
+    /// window is the one to message: the list takes `LB_` messages, not `CB_`.
     pub(crate) fn native_combo(element: &UIAElement) -> Option<NativeWindow> {
         let hwnd: isize = element.0.get_native_window_handle().ok()?.into();
-        let combo = NativeWindow::of(hwnd, element)?;
         let mut info = COMBOBOXINFO {
             cbSize: std::mem::size_of::<COMBOBOXINFO>() as u32,
             ..unsafe { std::mem::zeroed() }
         };
-        (unsafe { GetComboBoxInfo(hwnd as *mut c_void, &mut info) } != 0).then_some(combo)
+        if unsafe { GetComboBoxInfo(hwnd as *mut c_void, &mut info) } == 0 {
+            return None;
+        }
+        NativeWindow::of(info.hwndCombo as isize, element)
+    }
+
+    /// The native combo box that holds a list item, looking at most
+    /// `MAX_COMBO_CLIMB` levels up (the item, its list, the combo).
+    pub(crate) fn owning_native_combo(element: &UIAElement) -> Option<NativeWindow> {
+        let walker = crate::tree::automation::automation_client()
+            .ok()?
+            .get_raw_view_walker()
+            .ok()?;
+        let (pid, token) = element.verified_process()?;
+        let token = token.to_owned();
+        let parent_of = |node: &UIAElement| {
+            crate::tree::walk::walker_source::parent_step(&walker, node)
+                .ok()
+                .flatten()
+                .map(|parent| parent.with_verified_process(pid, token.clone()))
+        };
+        let owner = super::climb_to_owner(
+            element.clone(),
+            parent_of,
+            |node| native_combo(node).is_some(),
+            super::MAX_COMBO_CLIMB,
+        )?;
+        native_combo(&owner)
     }
 
     pub(crate) fn select_native_combo(
@@ -107,7 +156,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) use imp::{native_combo, select_native_combo};
+pub(crate) use imp::{native_combo, owning_native_combo, select_native_combo};
 
 #[cfg(test)]
 #[path = "select_combo_tests.rs"]

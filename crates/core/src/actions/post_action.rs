@@ -199,7 +199,10 @@ fn run_readback_action(
             return Err(error);
         }
     };
-    let observed = observed.map_err(|error| verification_error(&result, None, error))?;
+    let observed = match observed {
+        Ok(observed) => observed,
+        Err(error) => return replaced::target_replaced_or_error(result, error),
+    };
     let verified = matches_postcondition(
         &action,
         before.as_ref(),
@@ -373,6 +376,9 @@ fn verification_error(
         .with_disposition(disposition)
         .with_details(details.into())
 }
+
+#[path = "post_action_replaced.rs"]
+mod replaced;
 
 #[cfg(test)]
 #[path = "post_action_tests.rs"]

@@ -353,7 +353,7 @@ fn a_target_that_stays_off_after_each_write_is_rewritten_a_bounded_number_of_tim
     port.moves_on_write = false;
     let error = drive(&mut port, &mut waiter).expect_err("never lands");
     assert_eq!(cause(&error), "target_not_realised");
-    assert!(port.writes.len() <= MAX_WRITES);
+    assert_eq!(port.writes.len(), MAX_WRITES);
 }
 
 #[test]
@@ -381,3 +381,6 @@ fn a_target_in_a_minimized_window_gets_the_window_hidden_refusal_and_no_rung_run
 
 #[path = "scroll_delivery_tests.rs"]
 mod delivery;
+
+#[path = "scroll_into_view_unplaced_tests.rs"]
+mod unplaced;

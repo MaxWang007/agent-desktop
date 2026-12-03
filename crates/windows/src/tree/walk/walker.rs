@@ -1,6 +1,6 @@
 use agent_desktop_core::{
     AdapterError, Deadline, ErrorCode, LocatorEvidence, LocatorField, LocatorStats,
-    ObservationRoot, ObservationSource, ObservedTree, SnapshotSurface,
+    ObservationRequest, ObservationRoot, ObservationSource, ObservedTree, SnapshotSurface,
 };
 use serde_json::json;
 
@@ -13,7 +13,7 @@ use crate::tree::properties::element_properties::ResolvedVocabulary;
 ///
 /// Matches core's own ceiling on `ObservationRequest::max_raw_depth`, so a
 /// request core accepts is never rejected here.
-pub const DEFAULT_MAX_RAW_DEPTH: u8 = 50;
+pub const DEFAULT_MAX_RAW_DEPTH: u8 = ObservationRequest::MAX_RAW_DEPTH;
 
 /// The longest sibling list one parent contributes.
 ///
@@ -82,6 +82,18 @@ pub trait TreeSource {
     /// ends the list; anything else is a genuine fault.
     fn next_sibling(&self, node: &Self::Node) -> Result<Self::Node, UiaFailure>;
 
+    /// Reads `node` again, so its evidence comes from the same moment as the
+    /// child list read right before.
+    ///
+    /// The evidence of a node arrives with the sibling enumeration that found
+    /// it, and its children are read when the walk reaches it, after every
+    /// earlier sibling's subtree. On a list that re-orders while it is read,
+    /// the two reads address different items. A source whose nodes cannot go
+    /// stale keeps the default.
+    fn refreshed(&self, node: &Self::Node) -> Result<Self::Node, UiaFailure> {
+        Ok(node.clone())
+    }
+
     fn identity(&self, node: &Self::Node) -> NodeKey;
 
     /// Compares two elements when neither carries a runtime id.
@@ -143,7 +155,15 @@ pub fn walk_from_root<S: TreeSource>(
     let mut walk = TreeWalk::new(source, budget);
     let root_subtree = walk.visit(root.clone(), 0, 0);
     let (stats, structurally_complete, failures) = walk.finish()?;
-    let root_subtree = root_subtree.ok_or_else(|| root_missing_error(&stats))?;
+    let root_subtree = match root_subtree {
+        Some(subtree) => subtree,
+        None => {
+            return Err(failures
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| root_missing_error(&stats)));
+        }
+    };
     let tree = ObservedTree::from_roots(
         vec![root_subtree],
         ObservationSource::from_root(root_source, surface),
@@ -217,6 +237,24 @@ pub fn walk_vocabulary(
     }
 }
 
+/// One node's read set and locator evidence for a walk that reads states.
+///
+/// A minimized owner window reports its whole subtree offscreen: the flag is
+/// stamped before the vocabulary is resolved, so every projection of the read
+/// set carries it, exactly as a live read of the same element does.
+pub fn walk_node_evidence(
+    mut properties: ElementProperties,
+    label: &crate::tree::name_evidence::LabelOutcome,
+    owner_minimized: bool,
+) -> (ElementProperties, LocatorEvidence) {
+    if owner_minimized {
+        crate::tree::minimized::stamp_minimized_offscreen(&mut properties);
+    }
+    let vocabulary = walk_vocabulary(&properties, label);
+    let evidence = properties.locator_evidence(vocabulary);
+    (properties, evidence)
+}
+
 /// The vocabulary of a walk that read identity properties only.
 ///
 /// Role, name and description come out as in a full walk. Actions and states
@@ -248,3 +286,11 @@ mod tests;
 #[cfg(test)]
 #[path = "walker_failure_tests.rs"]
 mod failure_tests;
+
+#[cfg(test)]
+#[path = "walker_refresh_tests.rs"]
+mod refresh_tests;
+
+#[cfg(test)]
+#[path = "walker_depth_tests.rs"]
+mod depth_tests;

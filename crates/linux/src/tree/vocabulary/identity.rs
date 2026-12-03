@@ -2,6 +2,7 @@ use agent_desktop_core::{ElementIdentifier, IdentifierEvidence, IdentifierKind};
 
 use crate::tree::Field;
 use crate::tree::properties::attributes::{AttributeRead, non_blank};
+use crate::tree::properties::cell_place::CellPlace;
 
 fn looks_like_a_qt_class(segment: &str) -> bool {
     let mut characters = segment.chars();
@@ -69,6 +70,23 @@ pub(crate) fn identifier_evidence(
     let found: Vec<ElementIdentifier> = dom.into_iter().chain(native).collect();
     let preferred = if found.is_empty() { None } else { Some(0) };
     IdentifierEvidence::typed(found, preferred, dom_complete && native_complete)
+}
+
+/// The identifiers of an unnamed table cell that no developer identifier
+/// names: its grid position. A position says where the cell sits, not which
+/// cell it is, so the cell's name is the text of its row and a ref records both.
+pub(crate) fn with_cell_position(
+    evidence: IdentifierEvidence,
+    place: Option<&CellPlace>,
+) -> IdentifierEvidence {
+    match place {
+        Some(place) if evidence.identifiers().is_empty() => IdentifierEvidence::typed(
+            [ElementIdentifier::grid_cell(place.row, place.column)],
+            Some(0),
+            evidence.is_complete(),
+        ),
+        _ => evidence,
+    }
 }
 
 #[cfg(test)]

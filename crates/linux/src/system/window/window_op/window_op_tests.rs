@@ -94,6 +94,7 @@ pub(super) fn state(x: i32, y: i32, width: i32, height: i32) -> WindowFacts {
         hidden: false,
         maximized_vertical: false,
         maximized_horizontal: false,
+        allowed: Default::default(),
     }
 }
 
@@ -178,6 +179,10 @@ impl OpWorld for World {
             return ControlRead::Ready(reaction(&written));
         }
         next(&self.facts)
+    }
+
+    fn allowed(&self, _client: u32) -> AllowedActions {
+        AllowedActions::default()
     }
 
     fn write(&self, client: u32, write: &WindowWrite) -> Result<(), ControlError> {

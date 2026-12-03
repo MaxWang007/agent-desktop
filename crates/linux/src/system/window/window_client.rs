@@ -18,6 +18,14 @@ pub(crate) trait ClientWorld {
     fn twins(&self, _win: &WindowInfo) -> Option<Twins> {
         None
     }
+
+    /// The window's frame facts as the window listing reads them from the
+    /// accessibility frame: its size, its toolkit's position convention and
+    /// whether its size alone identifies it. A world that cannot read them
+    /// leaves the mapping to the facts the window carries.
+    fn frame_facts(&self, _win: &WindowInfo) -> Option<FrameFacts> {
+        None
+    }
 }
 
 pub(crate) fn facts_of(win: &WindowInfo, global_position: bool) -> FrameFacts {
@@ -41,8 +49,12 @@ pub(crate) fn client_of(
     clients: &[X11Client],
     active_client: impl FnOnce() -> Option<u32>,
 ) -> Result<u32, Cause> {
-    let mut found = match_client(&facts_of(win, false), clients);
-    if matches!(found, ClientMatch::Several(_)) {
+    let listed = world.frame_facts(win);
+    let mut found = match &listed {
+        Some(facts) => match_client(facts, clients),
+        None => match_client(&facts_of(win, false), clients),
+    };
+    if listed.is_none() && matches!(found, ClientMatch::Several(_)) {
         found = match_client(&facts_of(win, world.global_position()), clients);
     }
     if let ClientMatch::Several(ids) = &found

@@ -17,7 +17,7 @@ pub(super) fn pid_of(id: &str) -> u32 {
         "new" => 9,
         "mine" => 5,
         "child" => 300,
-        "forwarded" => 7,
+        "forwarded" | "back" => 7,
         _ => 1,
     }
 }
@@ -54,6 +54,20 @@ impl Desk {
 
     fn user_opens_a_window(&self) {
         *self.now.lock().unwrap() = front("mine", &["user", "mine"]);
+    }
+
+    /// The user's window in front, with an instance's window already open
+    /// behind it and another application's window alongside.
+    pub(super) fn background_window(&self) {
+        *self.now.lock().unwrap() = front("user", &["user", "back", "other"]);
+    }
+
+    pub(super) fn background_takes_front(&self) {
+        *self.now.lock().unwrap() = front("back", &["user", "back", "other"]);
+    }
+
+    pub(super) fn other_takes_front(&self) {
+        *self.now.lock().unwrap() = front("other", &["user", "back", "other"]);
     }
 
     pub(super) fn intrude_top_only(&self) {
@@ -214,6 +228,53 @@ fn a_window_the_user_opens_during_the_command_is_never_given_back() {
     let (_, outcome) = run(&desk, InteractionPolicy::headless(), |_| {
         desk.user_opens_a_window();
         std::thread::sleep(Duration::from_millis(100));
+    });
+    assert_eq!(outcome, FrontOutcome::Clean);
+    assert!(desk.calls().is_empty());
+}
+
+#[test]
+fn an_already_open_window_the_launch_raises_is_given_back_once_the_launch_names_it() {
+    let desk = Desk::new(true);
+    desk.background_window();
+    let (_, outcome) = run(&desk, InteractionPolicy::headless(), |mark| {
+        desk.background_takes_front();
+        std::thread::sleep(Duration::from_millis(80));
+        mark.learn_target(pid_of("back"));
+        std::thread::sleep(Duration::from_millis(120));
+    });
+    assert_eq!(outcome, FrontOutcome::GivenBack);
+    assert!(outcome.focus_returned());
+    assert_eq!(desk.calls(), ["keep_below back user", "give_back user"]);
+}
+
+#[test]
+fn a_switch_to_another_app_during_a_launch_ends_the_watch_and_is_never_taken_back() {
+    let desk = Desk::new(true);
+    desk.background_window();
+    let (_, outcome) = run(&desk, InteractionPolicy::headless(), |mark| {
+        desk.other_takes_front();
+        std::thread::sleep(Duration::from_millis(80));
+        mark.learn_target(pid_of("back"));
+        std::thread::sleep(Duration::from_millis(80));
+        desk.background_takes_front();
+        std::thread::sleep(Duration::from_millis(120));
+    });
+    assert_eq!(outcome, FrontOutcome::Clean);
+    assert!(desk.calls().is_empty());
+}
+
+#[test]
+fn a_switch_to_the_users_window_before_the_launch_is_named_is_never_taken_back() {
+    let desk = Desk::new(true);
+    desk.background_window();
+    let (_, outcome) = run(&desk, InteractionPolicy::headless(), |mark| {
+        desk.other_takes_front();
+        std::thread::sleep(Duration::from_millis(80));
+        desk.background_takes_front();
+        std::thread::sleep(Duration::from_millis(80));
+        mark.learn_target(pid_of("back"));
+        std::thread::sleep(Duration::from_millis(120));
     });
     assert_eq!(outcome, FrontOutcome::Clean);
     assert!(desk.calls().is_empty());

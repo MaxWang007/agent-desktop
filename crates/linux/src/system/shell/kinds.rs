@@ -29,11 +29,7 @@ pub(crate) fn title_of(kind: ShellKind) -> &'static str {
     }
 }
 
-const PRESENTED: [ShellKind; 3] = [
-    ShellKind::Tray,
-    ShellKind::MessageList,
-    ShellKind::SystemMenu,
-];
+const PRESENTED: [ShellKind; 2] = [ShellKind::Tray, ShellKind::MessageList];
 
 /// The kinds a session can snapshot: those whose container lives in the shell
 /// tree, which is the only fact they depend on.

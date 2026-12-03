@@ -12,6 +12,7 @@ fn facts(x: i32, y: i32, width: i32, height: i32) -> WindowFacts {
         hidden: false,
         maximized_vertical: false,
         maximized_horizontal: false,
+        allowed: Default::default(),
     }
 }
 

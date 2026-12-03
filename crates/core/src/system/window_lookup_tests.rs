@@ -38,6 +38,7 @@ fn matching_pid_with_unknown_generation_fails_closed() {
 
     let error = find_window_for_process(
         ProcessIdentity::new(42, "generation-a"),
+        Some("Example"),
         &adapter,
         crate::Deadline::standard().unwrap(),
     )
@@ -167,6 +168,7 @@ fn process_lookup_with_only_hidden_windows_names_a_step_that_works() {
 
     let error = find_window_for_process(
         ProcessIdentity::new(42, "generation-a"),
+        Some("Example"),
         &adapter,
         crate::Deadline::standard().unwrap(),
     )

@@ -60,6 +60,25 @@ fn entry() -> RefEntry {
     }
 }
 
+fn identity_matches(
+    entry: &RefEntry,
+    actual_name: Option<&str>,
+    actual_value: Option<&str>,
+    actual_description: Option<&str>,
+    native_id: Option<&str>,
+) -> bool {
+    let field = |v: Option<&str>| v.map_or(LocatorField::Absent, |v| LocatorField::Known(v.into()));
+    let identifiers =
+        IdentifierEvidence::typed(native_id.map(identifier), native_id.map(|_| 0), true);
+    identity_match(
+        entry,
+        &field(actual_name),
+        &field(actual_value),
+        &field(actual_description),
+        &identifiers,
+    ) == IdentityMatch::Match
+}
+
 #[test]
 fn empty_identity_remains_unknown_without_positive_evidence() {
     let mut entry = entry();
@@ -371,3 +390,9 @@ mod fields_tests;
 
 #[path = "ref_identity_kind_tests.rs"]
 mod kind_tests;
+
+#[path = "ref_identity_grid_tests.rs"]
+mod grid_tests;
+
+#[path = "ref_identity_token_tests.rs"]
+mod token_tests;

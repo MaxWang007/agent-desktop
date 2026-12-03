@@ -67,6 +67,7 @@ pub(crate) fn ensure_unblocked(
         .top_levels(frame, deadline)
         .map_err(|error| unreadable(error, deadline))?;
     windows.sort_by_key(|window| window != frame);
+    let protected: Vec<&AtspiElement> = std::iter::once(target).chain(owner.as_ref()).collect();
     let mut found_frame = false;
     for mut window in windows {
         window.set_ancestry(crate::tree::element::ancestry::of_root(&window));
@@ -78,7 +79,7 @@ pub(crate) fn ensure_unblocked(
         }
         let holds_frame = contains(&walk.root, frame);
         found_frame |= holds_frame;
-        if let Some(dialog) = blocker(&walk.root, owner.as_ref().unwrap_or(target))? {
+        if let Some(dialog) = blocker(&walk.root, &protected)? {
             return Err(blocked(reader, &dialog));
         }
         if holds_frame && shows_modal(&walk.root).is_ok_and(|modal| modal) {
@@ -114,22 +115,23 @@ fn shows_modal(
     Ok(bits.has(SHOWING) && bits.has(MODAL))
 }
 
-/// The showing modal node below `node` that does not hold the target. The
+/// The showing modal node below `node` that holds none of the protected
+/// elements: a modal never blocks the target it contains, nor the owner. The
 /// walk reads no names, so the caller names the blocker it finds.
 fn blocker(
     node: &crate::tree::WalkedNode<crate::tree::ObservedRead>,
-    target: &AtspiElement,
+    protected: &[&AtspiElement],
 ) -> Result<Option<AtspiElement>, AdapterError> {
     let raw = &node.payload.node;
     let role = raw.traits.role.present().copied().ok_or_else(unknown)?;
     if crate::tree::vocabulary::role_numbers::is_web_document(Some(role)) {
         return Ok(None);
     }
-    if shows_modal(node)? && !contains(node, target) {
+    if shows_modal(node)? && !protected.iter().any(|held| contains(node, held)) {
         return Ok(Some(raw.element.clone()));
     }
     for child in &node.children {
-        if let Some(found) = blocker(child, target)? {
+        if let Some(found) = blocker(child, protected)? {
             return Ok(Some(found));
         }
     }

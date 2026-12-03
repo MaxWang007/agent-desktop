@@ -19,7 +19,7 @@ pub(crate) struct LaunchArgs {
     #[arg(
         long,
         default_value = "30000",
-        help = "Upper bound in ms for the whole launch"
+        help = "Upper bound in ms for the whole launch; 0 uses the 5000 ms standard deadline instead"
     )]
     #[serde(default = "default_launch_timeout")]
     pub timeout: u64,
@@ -71,7 +71,13 @@ pub(crate) struct CloseAppArgs {
     pub app: String,
     #[arg(
         long,
-        help = "Terminate matching app processes instead of quitting gracefully"
+        name = "window-id",
+        help = "Window ID from list-windows; closes the one application instance that owns the window when several run"
+    )]
+    pub window_id: Option<String>,
+    #[arg(
+        long,
+        help = "Terminate the one resolved app process instead of quitting gracefully; its other processes keep running"
     )]
     #[serde(default)]
     pub force: bool,
@@ -252,7 +258,7 @@ pub(crate) struct WaitEventArgs {
     #[arg(
         long,
         name = "window-id",
-        help = "Optional: narrow --event window-opened/window-closed/focus-changed to one window ID"
+        help = "Window ID from list-windows: with --text, wait in that window; with --surface, --menu or --menu-closed, wait in the application instance that owns it; with --event window-opened/window-closed/focus-changed, narrow to that window"
     )]
     pub window_id: Option<String>,
     #[arg(

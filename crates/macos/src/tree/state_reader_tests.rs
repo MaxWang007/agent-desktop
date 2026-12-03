@@ -174,3 +174,25 @@ fn disclosure_value_is_role_scoped_and_explicit_state_wins() {
     attrs.value = Some("1".into());
     assert_eq!(super::expanded_from_attrs(&attrs), Some(true));
 }
+
+#[test]
+fn chosen_segment_and_tab_report_selected_from_value() {
+    for role in ["radiobutton", "tab"] {
+        let mut attrs = sample_attrs();
+        attrs.value = Some("1".into());
+        let el = AXElement(std::ptr::null_mut());
+        let states = states_from_element(&el, &attrs, role, &ctx_with(None, false));
+        assert!(states.contains(&state::SELECTED.to_string()), "{role}");
+    }
+}
+
+#[test]
+fn unchosen_segment_and_valued_checkbox_are_not_selected() {
+    for (role, value) in [("radiobutton", "0"), ("tab", "0"), ("checkbox", "1")] {
+        let mut attrs = sample_attrs();
+        attrs.value = Some(value.into());
+        let el = AXElement(std::ptr::null_mut());
+        let states = states_from_element(&el, &attrs, role, &ctx_with(None, false));
+        assert!(!states.contains(&state::SELECTED.to_string()), "{role}");
+    }
+}

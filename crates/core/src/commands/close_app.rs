@@ -7,6 +7,7 @@ const CLOSE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub struct CloseAppArgs {
     pub app: String,
+    pub window_id: Option<String>,
     pub force: bool,
     pub policy: crate::InteractionPolicy,
 }
@@ -16,7 +17,12 @@ pub fn execute(args: CloseAppArgs, adapter: &dyn PlatformAdapter) -> Result<Valu
         return Err(protected_process_error(&args.app));
     }
     let deadline = crate::Deadline::standard()?;
-    let expected = crate::commands::helpers::resolve_app(Some(&args.app), adapter, deadline)?;
+    let expected = crate::commands::helpers::resolve_app_scope(
+        Some(&args.app),
+        args.window_id.as_deref(),
+        adapter,
+        deadline,
+    )?;
     let protected = adapter.is_protected_process(&args.app)
         || adapter.is_protected_process(&expected.name)
         || expected

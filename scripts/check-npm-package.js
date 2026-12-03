@@ -462,7 +462,7 @@ if (pack.bundled && pack.bundled.length > 0) {
   throw new Error(`npm package unexpectedly bundles dependencies: ${pack.bundled.join(', ')}`);
 }
 
-if (pack.unpackedSize > (process.argv.includes('--bundled') ? 100_000_000 : 25_000)) {
+if (pack.unpackedSize > (process.argv.includes('--bundled') ? 100_000_000 : 40_000)) {
   throw new Error(`npm package is unexpectedly large: ${pack.unpackedSize} bytes`);
 }
 

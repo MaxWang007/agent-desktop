@@ -46,6 +46,7 @@ fn mapped(hidden: bool) -> Option<WindowX11State> {
         client_id: 7,
         hidden,
         client_origin: (302, 260),
+        scale: 1,
     })
 }
 
@@ -240,6 +241,7 @@ fn a_node_of_a_toolkit_without_global_position_is_judged_by_its_provable_rectang
         client_id: 7,
         hidden: false,
         client_origin: (-308, -156),
+        scale: 1,
     });
     assert_eq!(derived_offscreen(&read, &placed), Some(true));
     placed.x11 = mapped(false);
@@ -259,9 +261,25 @@ fn a_client_side_shadow_moves_the_pointer_rectangle_from_the_client_origin_insid
         client_id: 7,
         hidden: false,
         client_origin: (37, 64),
+        scale: 1,
     });
 
     let aimed = pointer_rect(&read, &placed).expect("a pointer rectangle");
 
     assert_eq!((aimed.x, aimed.y), (114.0, 425.0));
+}
+
+#[test]
+fn a_scaled_window_places_logical_node_rectangles_in_physical_pixels() {
+    let mut read = read_with(&[VISIBLE, SHOWING, ENABLED], Some(rect(0, 0, 75, 44)));
+    read.node.extents = Field::Present(rect(0, 0, 75, 44));
+    for (scale, expected) in [(1, rect(318, 276, 75, 44)), (2, rect(334, 292, 150, 88))] {
+        let mut placement = window(rect(16, 16, 75, 44));
+        placement.x11 = placement.x11.map(|x11| WindowX11State { scale, ..x11 });
+        assert_eq!(
+            crate::tree::placement::visibility::pointer_extents(&read, &placement),
+            Some(expected),
+            "scale {scale}"
+        );
+    }
 }

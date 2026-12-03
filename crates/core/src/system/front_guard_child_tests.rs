@@ -218,3 +218,29 @@ fn the_watch_around_post_release_work_adds_no_time_when_the_work_outlasts_the_se
         "watch waited {tail:?} after post-release work that already outlasted the 450 ms settle"
     );
 }
+
+#[test]
+fn a_window_of_a_process_a_launch_spawned_is_given_back_while_the_launch_still_runs() {
+    let desk = Arc::new(Desk::new(true));
+    let lease = lease_of(&desk, 5_000);
+    let (_, outcome, _) = guarded_deferred(
+        &*desk,
+        InteractionPolicy::headless(),
+        &lease,
+        FrontWatch {
+            target: FrontTarget::program("launcher-script"),
+            settle: Duration::from_millis(60),
+            after_release: false,
+        },
+        |mark| {
+            mark.dispatched();
+            *desk.kids.lock().unwrap() = vec![300];
+            std::thread::sleep(Duration::from_millis(50));
+            *desk.now.lock().unwrap() = front("child", &["user", "child"]);
+            std::thread::sleep(Duration::from_millis(300));
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome, FrontOutcome::GivenBack);
+    assert_eq!(desk.calls(), ["keep_below child user", "give_back user"]);
+}

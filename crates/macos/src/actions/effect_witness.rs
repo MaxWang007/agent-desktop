@@ -75,7 +75,7 @@ mod imp {
 
     fn focus_of(focused: &AXElement, element: &AXElement, deadline: Deadline) -> FocusWitness {
         FocusWitness {
-            element: crate::tree::resolve::retained::capture(focused)
+            element: crate::tree::resolve::retained::capture(focused, deadline)
                 .ok()
                 .flatten(),
             inside_target: Some(focus_reached(focused, element, deadline)),

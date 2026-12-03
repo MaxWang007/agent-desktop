@@ -22,6 +22,7 @@ pub(crate) mod node_control_states;
 pub(crate) mod node_identifiers;
 pub(crate) mod node_semantic_states;
 pub(crate) mod readonly;
+pub(crate) mod selectable_member;
 #[cfg(target_os = "macos")]
 pub(crate) mod selection_owner;
 pub(crate) mod selection_verdicts;

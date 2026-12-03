@@ -32,6 +32,8 @@ on:
       - 'tests/linux-dist/**'
       - 'tests/ffi-python/**'
       - 'scripts/ci-ffi-helper-discovery-smoke.sh'
+      - '.cargo/config.toml'
+      - 'scripts/check-windows-crt-imports.ps1'
 
 permissions: {}
 
@@ -150,7 +152,15 @@ jobs:
       - name: Smoke-run the built binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: '& "target/${{ matrix.target }}/release/agent-desktop.exe" version'
+        run: |
+          $binary = "target/${{ matrix.target }}/release/agent-desktop.exe"
+          & scripts/check-windows-crt-imports.ps1 $binary
+          if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $binary version
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "FAIL: agent-desktop version exited $LASTEXITCODE on the freshly built binary"
+            exit $LASTEXITCODE
+          }
 
       - name: Create tarball (macOS)
         if: runner.os == 'macOS'

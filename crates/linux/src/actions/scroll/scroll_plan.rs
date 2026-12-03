@@ -52,13 +52,19 @@ pub(crate) fn viewport_clipped(placed: &crate::tree::placement::Placement) -> bo
     {
         return false;
     }
-    let x = i64::from(rect.x) + i64::from(window.client_origin.0) + i64::from(window.shadow.0);
-    let y = i64::from(rect.y) + i64::from(window.client_origin.1) + i64::from(window.shadow.1);
+    let scale = i64::from(window.scale);
+    let (rect_x, rect_y) = (i64::from(rect.x) * scale, i64::from(rect.y) * scale);
+    let (rect_width, rect_height) = (
+        i64::from(rect.width) * scale,
+        i64::from(rect.height) * scale,
+    );
+    let x = rect_x + i64::from(window.client_origin.0) + i64::from(window.shadow.0);
+    let y = rect_y + i64::from(window.client_origin.1) + i64::from(window.shadow.1);
     !displays.iter().any(|d| {
         x >= i64::from(d.x)
             && y >= i64::from(d.y)
-            && x + i64::from(rect.width) <= i64::from(d.x) + i64::from(d.width)
-            && y + i64::from(rect.height) <= i64::from(d.y) + i64::from(d.height)
+            && x + rect_width <= i64::from(d.x) + i64::from(d.width)
+            && y + rect_height <= i64::from(d.y) + i64::from(d.height)
     })
 }
 

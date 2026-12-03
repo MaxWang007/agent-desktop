@@ -215,6 +215,10 @@ pub(super) fn policy(request: &ActionRequest) -> ActionabilityCheck {
     pass("policy")
 }
 
+/// Whether the target takes a text write. A role that is not a text field is
+/// still editable when the adapter advertises the write itself: `SetValue` for
+/// the value writes, and `TypeText` for typing, which a `TextPattern` control
+/// with no `ValuePattern` advertises even though it exposes no `SetValue`.
 pub(super) fn editable(evidence: &ActionabilityEvidence, action: &Action) -> ActionabilityCheck {
     if !matches!(
         action,
@@ -226,6 +230,11 @@ pub(super) fn editable(evidence: &ActionabilityEvidence, action: &Action) -> Act
         return pass("editable");
     }
     if capability::contains(&evidence.available_actions, capability::SET_VALUE) {
+        return pass("editable");
+    }
+    if matches!(action, Action::TypeText(_))
+        && capability::contains(&evidence.available_actions, capability::TYPE_TEXT)
+    {
         return pass("editable");
     }
     fail_terminal(

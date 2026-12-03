@@ -58,10 +58,8 @@ fn capture_global_once(
         },
         |pid| crate::system::window::window_ax_state::read_frontmost_until(pid, deadline),
     )?;
-    crate::system::window::window_ax_state::label_accessibility(&mut windows, |pid| {
-        let probe_deadline = deadline.capped(std::time::Duration::from_millis(50));
-        crate::system::window::window_ax_state::accessible_window_ids_until(pid, probe_deadline)
-    });
+    crate::system::window::window_ax_state::label_accessibility_until(&mut windows, deadline);
+    narrow_to_real_global_windows(&mut windows);
     Ok(windows)
 }
 
@@ -160,6 +158,24 @@ pub(in crate::system) fn assemble_global_windows<S: OwnerSnapshotView>(
             Some(record.into_window_info(is_focused, minimized, true))
         })
         .collect::<Result<Vec<_>, _>>()
+}
+
+/// Drops a window that is neither on screen, minimized, nor listed by its
+/// owner's accessibility windows: a pseudo-window no one can act on. A window
+/// the owner lists stays, so a minimized or other-Space window is kept. A
+/// window with no area that is not minimized has nothing to see or act on,
+/// even when its owner lists it.
+pub(in crate::system) fn narrow_to_real_global_windows(windows: &mut Vec<WindowInfo>) {
+    windows.retain(|window| {
+        let arealess = window.state.minimized != Some(true)
+            && window
+                .bounds
+                .is_some_and(|bounds| !(bounds.width > 0.0 && bounds.height > 0.0));
+        !arealess
+            && (window.state.visible == Some(true)
+                || window.state.minimized.is_some()
+                || window.state.accessible)
+    });
 }
 
 pub(in crate::system) fn validate_snapshot_pair<S: OwnerSnapshotView>(

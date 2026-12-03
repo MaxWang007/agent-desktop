@@ -15,9 +15,13 @@ pub fn resolve_query(
     root: ObservationRoot<'_>,
     request: &LocatorResolveRequest,
 ) -> Result<LocatorResolution, AppError> {
-    resolve_query_from(adapter, query, request, |deadline| {
-        let observation_request =
-            ObservationRequest::locator_for_root(query, request, root, deadline).validate()?;
+    resolve_query_from(adapter, query, request, |deadline, read_names| {
+        let mut observation_request =
+            ObservationRequest::locator_for_root(query, request, root, deadline);
+        if read_names {
+            observation_request = observation_request.with_positional_name_evidence();
+        }
+        let observation_request = observation_request.validate()?;
         crate::tree::renderer_accessibility::observe_tree(adapter, root, &observation_request, None)
             .map(ObservedObservation::whole)
     })
@@ -30,7 +34,7 @@ pub(crate) fn resolve_query_from(
     adapter: &dyn PlatformAdapter,
     query: &LocatorQuery,
     request: &LocatorResolveRequest,
-    mut observe: impl FnMut(crate::Deadline) -> Result<ObservedObservation, AppError>,
+    mut observe: impl FnMut(crate::Deadline, bool) -> Result<ObservedObservation, AppError>,
 ) -> Result<LocatorResolution, AppError> {
     validate_query(query)?;
     validate_request(request)?;
@@ -39,6 +43,12 @@ pub(crate) fn resolve_query_from(
     let mut aggregate = LocatorStats::default();
     let mut last_incomplete = None;
     let mut selection_retry_used = false;
+    let mut read_positional_names = false;
+    let target = AttemptTarget {
+        adapter,
+        query,
+        request,
+    };
     loop {
         let remaining = deadline.remaining();
         if remaining.is_zero() {
@@ -48,10 +58,14 @@ pub(crate) fn resolve_query_from(
                     .into(),
             );
         }
-        match observe(observation_deadline(request)).and_then(|observed| {
-            resolve_observed_attempt(adapter, query, observed, request, &mut aggregate)
+        match observe(observation_deadline(request), read_positional_names).and_then(|observed| {
+            resolve_observed_attempt(target, observed, !read_positional_names, &mut aggregate)
         }) {
-            Ok(mut resolution) => {
+            Ok(AttemptOutcome::RetryWithNames(stats)) => {
+                aggregate.merge_attempt(&stats);
+                read_positional_names = true;
+            }
+            Ok(AttemptOutcome::Resolved(mut resolution)) => {
                 resolution.stats.reads.counts.observation_attempts =
                     resolution.stats.reads.counts.observation_attempts.max(1);
                 if !resolution.meta.selection_complete && has_deterministic_limit(&resolution.stats)
@@ -109,7 +123,9 @@ fn requires_authoritative_result(request: &LocatorResolveRequest) -> bool {
     request.materialization == super::LocatorMaterialization::SelectedMatches
         || !matches!(
             request.selection,
-            super::LocatorSelection::All { .. } | super::LocatorSelection::Count
+            super::LocatorSelection::All { .. }
+                | super::LocatorSelection::Limit(_)
+                | super::LocatorSelection::Count
         )
 }
 
@@ -122,38 +138,75 @@ fn incomplete_evidence(resolution: &LocatorResolution) -> serde_json::Value {
     })
 }
 
+#[derive(Clone, Copy)]
+struct AttemptTarget<'a> {
+    adapter: &'a dyn PlatformAdapter,
+    query: &'a LocatorQuery,
+    request: &'a LocatorResolveRequest,
+}
+
+enum AttemptOutcome {
+    Resolved(LocatorResolution),
+    RetryWithNames(LocatorStats),
+}
+
+fn needs_positional_name_read(resolution: &LocatorResolution, tree: &super::ObservedTree) -> bool {
+    let has_tokenless_match = resolution.matches.iter().any(|matched| {
+        tree.nodes
+            .get(matched.document_order as usize)
+            .is_some_and(|node| node.evidence.identifiers.element_token().is_none())
+    });
+    has_tokenless_match
+        && tree.nodes.iter().any(|node| {
+            node.native_id_is_positional
+                && (node.evidence.name.is_unknown()
+                    || (node.evidence.value.is_unknown()
+                        && node
+                            .evidence
+                            .role
+                            .known()
+                            .is_some_and(|role| crate::tree::roles::is_mutable_value_role(role))))
+        })
+}
+
 fn resolve_observed_attempt(
-    adapter: &dyn PlatformAdapter,
-    query: &LocatorQuery,
+    target: AttemptTarget<'_>,
     observed: ObservedObservation,
-    request: &LocatorResolveRequest,
+    allow_name_retry: bool,
     aggregate: &mut LocatorStats,
-) -> Result<LocatorResolution, AppError> {
+) -> Result<AttemptOutcome, AppError> {
     let ObservedObservation { mut tree, scope } = observed;
     tree.stats.reads.counts.observation_attempts =
         tree.stats.reads.counts.observation_attempts.max(1);
     let evaluation_request = LocatorResolveRequest {
-        materialization: match request.materialization {
+        materialization: match target.request.materialization {
             super::LocatorMaterialization::SelectedMatches => super::LocatorMaterialization::None,
             other => other,
         },
-        ..*request
+        ..*target.request
     };
     let (mut resolution, tree) = super::evaluate::evaluate_locator_tree_in(
         tree,
         scope.as_ref(),
-        query,
+        target.query,
         &evaluation_request,
     )?;
-    if request.materialization == super::LocatorMaterialization::SelectedMatches {
-        if let Err(error) =
-            super::hydrate::selected_matches(adapter, query, request, &mut resolution, &tree)
-        {
+    if target.request.materialization == super::LocatorMaterialization::SelectedMatches {
+        if allow_name_retry && needs_positional_name_read(&resolution, &tree) {
+            return Ok(AttemptOutcome::RetryWithNames(resolution.stats));
+        }
+        if let Err(error) = super::hydrate::selected_matches(
+            target.adapter,
+            target.query,
+            target.request,
+            &mut resolution,
+            &tree,
+        ) {
             aggregate.merge_attempt(&resolution.stats);
             return Err(error);
         }
     }
-    Ok(resolution)
+    Ok(AttemptOutcome::Resolved(resolution))
 }
 
 fn observation_deadline(request: &LocatorResolveRequest) -> crate::Deadline {

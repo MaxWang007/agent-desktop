@@ -1,8 +1,4 @@
-use crate::{
-    AppError, WindowInfo, WindowOp,
-    adapter::{PlatformAdapter, WindowFilter},
-    system::window_lookup,
-};
+use crate::{AppError, WindowInfo, WindowOp, adapter::PlatformAdapter};
 use serde_json::{Value, json};
 
 pub struct AppArgs {
@@ -89,34 +85,23 @@ fn resolve_window(
     adapter: &dyn PlatformAdapter,
     deadline: crate::Deadline,
 ) -> Result<WindowInfo, AppError> {
-    if let Some(window_id) = window_id {
-        let candidates = adapter
-            .list_windows(
-                &WindowFilter {
-                    focused_only: false,
-                    app: app.map(str::to_string),
-                },
-                deadline,
-            )?
-            .into_iter()
-            .filter(|window| window.id == window_id)
-            .collect();
-        return window_lookup::select_window(
-            candidates,
-            crate::AdapterError::new(
-                crate::ErrorCode::WindowNotFound,
-                format!("Window '{window_id}' was not found"),
-            )
-            .with_suggestion("Run 'list-windows' to refresh window IDs, then retry."),
-            "Multiple windows matched the requested window ID",
-        );
-    }
-    let app = super::helpers::resolve_app(app, adapter, deadline)?;
-    window_lookup::find_window_for_process(
-        super::helpers::process_identity(&app)?,
-        adapter,
-        deadline,
-    )
+    crate::system::scoped_window::resolve_scoped_window(window_id, app, adapter, deadline)
+}
+
+/// The application instance a command acts on. A window id names the instance
+/// that owns that window, so a second running copy of the same application is
+/// never chosen; without one, the application label must match one instance.
+pub(crate) fn resolve_app_scope(
+    app: Option<&str>,
+    window_id: Option<&str>,
+    adapter: &dyn PlatformAdapter,
+    deadline: crate::Deadline,
+) -> Result<crate::AppInfo, AppError> {
+    let Some(window_id) = window_id else {
+        return super::helpers::resolve_app(app, adapter, deadline);
+    };
+    let window = resolve_window(app, Some(window_id), adapter, deadline)?;
+    crate::system::app_lookup::resolve_app_owning(&window, adapter, deadline)
 }
 
 pub(crate) fn revalidate_window_for_mutation(

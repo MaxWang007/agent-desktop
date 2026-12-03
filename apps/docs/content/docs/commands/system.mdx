@@ -131,9 +131,9 @@ agent-desktop --session "$AGENT_DESKTOP_SESSION" cursor-overlay disable
     <tr><td><code>--label TEXT</code>, <code>--max-words N</code></td><td>none, <code>6</code></td><td>Intent text beside the cursor, limited to 1 to 12 words, drawn as a black pill sized to the text.</td></tr>
     <tr><td><code>--accent HEX</code></td><td><code>#4299FF</code></td><td>Cursor body, ripple, element outline and caret color.</td></tr>
     <tr><td><code>--fill HEX</code>, <code>--rim HEX</code></td><td>the accent, <code>#111318</code></td><td>Cursor body and outline colors. <code>--fill</code> sets a body color other than the accent.</td></tr>
-    <tr><td><code>--size N</code></td><td><code>1.0</code></td><td>Size multiplier, 0.5 to 4.0.</td></tr>
+    <tr><td><code>--size N</code></td><td><code>1.0</code></td><td>Size multiplier for the cursor, 0.5 to 4.0. The label keeps its own size.</td></tr>
     <tr><td><code>--no-ripple</code>, <code>--no-highlight</code></td><td>off</td><td>Turn off the click ripple or the element outline.</td></tr>
-    <tr><td><code>--image PATH</code>, <code>--hotspot X,Y</code></td><td>built-in arrow</td><td>Draw the cursor from a PNG (at most 2 MiB and 1024 pixels per side) with its click point.</td></tr>
+    <tr><td><code>--image PATH</code>, <code>--hotspot X,Y</code></td><td>built-in arrow</td><td>Draw the cursor from a PNG (at most 2 MiB and 1024 pixels per side) with its click point. A PNG that records its pixel density is sized in points, so a 2x export is drawn at half its pixel size, and the hotspot is in those points.</td></tr>
     <tr><td><code>--pointer-image PATH</code>, <code>--pointer-hotspot X,Y</code></td><td>none</td><td>PNG shown over pressable controls, with its click point.</td></tr>
     <tr><td><code>--travel-ms MIN,MAX</code></td><td><code>90,320</code></td><td>Travel time range for short to long moves.</td></tr>
     <tr><td><code>--bow N</code>, <code>--overshoot N</code>, <code>--tremor PX</code></td><td><code>1</code>, <code>0.035</code>, <code>1.1</code></td><td>Path curvature (0 to 3), overshoot fraction (0 to 0.15), and tremor in points (0 to 4).</td></tr>
@@ -161,7 +161,7 @@ agent-desktop --session "$AGENT_DESKTOP_SESSION" cursor-overlay disable
 }
 ```
 
-`rendered: false` means the setting was saved but nothing was drawn, as on Linux Wayland. With `--agent-id`, `enable` saves the style as that agent's profile. `disable` stops every cursor in the session; if teardown cannot be confirmed, the setting is still saved and the error's disposition is `delivery_uncertain`. How headed actions and the overlay interact is in [Headed mode](/desktop/guides/headed-mode#see-where-actions-land).
+`rendered: true` means a renderer started from this binary, the endpoint that answered belongs to that renderer, and it acknowledged a control after it committed its first frame. It does not read a pixel back from the screen. `rendered: false` means the setting was saved but nothing was drawn, as on Linux Wayland, or when the running binary is not `agent-desktop` or the npm platform name `agent-desktop-<darwin|win32>-<x64|arm64>`. With `--agent-id`, `enable` saves the style as that agent's profile. `disable` stops every cursor in the session; if teardown cannot be confirmed, the setting is still saved and the error's disposition is `delivery_uncertain`. How headed actions and the overlay interact is in [Headed mode](/desktop/guides/headed-mode#see-where-actions-land).
 
 ## trace
 

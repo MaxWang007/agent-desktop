@@ -386,4 +386,8 @@ mod manifest_location_tests;
 mod gc_tests;
 
 #[cfg(test)]
+#[path = "gc_interleaving_tests.rs"]
+mod gc_interleaving_tests;
+
+#[cfg(test)]
 mod cursor_profile_tests;

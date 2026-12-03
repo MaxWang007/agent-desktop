@@ -47,7 +47,7 @@ impl SelectorObservation {
         let request = LocatorResolveRequest {
             selection: LocatorSelection::First,
             deadline,
-            max_raw_depth: 50,
+            max_raw_depth: crate::locator::live_locator::ObservationRequest::MAX_RAW_DEPTH,
             surface: (surface != SnapshotSurface::Window).then_some(surface),
             materialization: LocatorMaterialization::None,
         };

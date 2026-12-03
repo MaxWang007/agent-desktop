@@ -1,5 +1,7 @@
 mod cardinality;
 mod compiled_clause;
+mod early_stop;
+mod early_stop_progress;
 mod evaluate;
 mod evaluation_buffers;
 mod evidence_plan;
@@ -39,6 +41,7 @@ mod observation_root;
 mod observation_source;
 mod observed_node;
 mod observed_observation;
+mod observed_positional;
 mod observed_subtree;
 mod observed_tree;
 mod predicate;
@@ -49,6 +52,8 @@ mod selection_completeness;
 mod validate;
 
 pub use cardinality::{classify_query_result, require_unique};
+pub use early_stop::EarlyStop;
+pub use early_stop_progress::EarlyStopProgress;
 pub use evaluate::evaluate_locator_tree;
 pub use evidence_requirements::EvidenceRequirements;
 pub use identifier_evidence::IdentifierEvidence;
@@ -95,6 +100,8 @@ mod evaluator_identifier_tests;
 #[cfg(test)]
 mod evaluator_tests;
 #[cfg(test)]
+mod materialize_positional_tests;
+#[cfg(test)]
 mod materialize_tests;
 #[cfg(test)]
 mod observed_tree_tests;
@@ -114,6 +121,8 @@ mod scrollarea_name_tests;
 mod selected_hydration_churn_tests;
 #[cfg(test)]
 mod selected_hydration_contract_tests;
+#[cfg(test)]
+mod selected_hydration_grid_tests;
 #[cfg(test)]
 mod selected_hydration_retry_tests;
 #[cfg(test)]

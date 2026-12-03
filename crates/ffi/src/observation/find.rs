@@ -5,8 +5,8 @@ use crate::ffi_try::trap_panic;
 use crate::types::{AdExactWindowInfo, AdFindQuery, AdFindSelectionKind, AdNativeHandle};
 use agent_desktop_core::{
     AdapterError, ContainmentPredicate, ErrorCode, IdentityPredicate, LocatorMaterialization,
-    LocatorQuery, LocatorResolveRequest, LocatorSelection, ObservationRoot, StatePredicate,
-    incomplete_locator_error, resolve_query,
+    LocatorQuery, LocatorResolveRequest, LocatorSelection, ObservationRequest, ObservationRoot,
+    StatePredicate, incomplete_locator_error, resolve_query,
 };
 use std::collections::HashSet;
 
@@ -154,7 +154,7 @@ pub(crate) unsafe fn decode_query(
         LocatorResolveRequest {
             selection,
             deadline,
-            max_raw_depth: 50,
+            max_raw_depth: ObservationRequest::MAX_RAW_DEPTH,
             surface: None,
             materialization: LocatorMaterialization::None,
         },
@@ -295,6 +295,15 @@ mod tests {
         let decoded = unsafe { decode_query(&query()) }.unwrap();
         assert_eq!(decoded.1.selection, LocatorSelection::Strict);
         assert_eq!(decoded.1.deadline.timeout_ms(), DEFAULT_FIND_TIMEOUT_MS);
+    }
+
+    /// A find walks as deep as observation and ref resolution do, so an
+    /// element a full-depth snapshot can name is reachable through the C
+    /// boundary instead of stopping at a private ceiling of its own.
+    #[test]
+    fn find_reads_to_the_shared_depth_ceiling() {
+        let decoded = unsafe { decode_query(&query()) }.unwrap();
+        assert_eq!(decoded.1.max_raw_depth, ObservationRequest::MAX_RAW_DEPTH);
     }
 
     #[test]

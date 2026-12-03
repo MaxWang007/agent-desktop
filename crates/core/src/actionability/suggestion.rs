@@ -10,7 +10,7 @@ pub(super) const WAITING_SUGGESTION: &str = "Waiting will not help: this element
 /// The generic recovery text for a report that ends `ACTION_FAILED`.
 pub(super) const ACTION_FAILED_SUGGESTION: &str = "Wait for the target to become actionable, refresh the snapshot, or use an explicit physical/focus command if intended.";
 
-const OFFSCREEN_SUGGESTION: &str = "The target is off screen. Run 'scroll-to' on its ref first, take a fresh snapshot, then retry the action.";
+const OFFSCREEN_SUGGESTION: &str = "The target is off screen. If it sits in a scrolled area, run 'scroll-to' on its ref. If it sits in a tab, menu, submenu or disclosure that is not shown, open that first, because scrolling cannot reveal it. Then take a fresh snapshot and retry the action.";
 
 const ITEM_CLICK_PREFIX: &str = "To choose one item, click the item itself: find it by name in a fresh snapshot and click its ref.";
 

@@ -38,12 +38,20 @@ mod clipboard_helper_entry;
 mod clipboard_helper_dl;
 
 #[cfg(target_os = "macos")]
+#[path = "clipboard_helper_acl.rs"]
+mod clipboard_helper_acl;
+
+#[cfg(target_os = "macos")]
 #[path = "clipboard_helper_identity.rs"]
 mod clipboard_helper_identity;
 
 #[cfg(target_os = "macos")]
 #[path = "clipboard_helper_process.rs"]
 mod clipboard_helper_process;
+
+#[cfg(target_os = "macos")]
+#[path = "clipboard_helper_stage.rs"]
+mod clipboard_helper_stage;
 
 #[cfg(target_os = "macos")]
 mod imp {

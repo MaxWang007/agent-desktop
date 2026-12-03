@@ -37,3 +37,29 @@ fn an_action_failed_with_an_uncertain_disposition_stays_uncertain() {
     let error = execute(&adapter, Action::Click).unwrap_err();
     assert_eq!(error.disposition, DeliverySemantics::uncertain());
 }
+
+#[test]
+fn a_delivered_write_whose_target_is_replaced_is_unverified_not_failed() {
+    let mut adapter = adapter(element(Some("old"), &[]), element(Some("new"), &[]));
+    adapter.after = Err(crate::AdapterError::stale_ref_because(
+        "Element became invalid",
+    ));
+    let result = execute(&adapter, Action::SetValue("new".into())).unwrap();
+    assert_eq!(
+        result.disposition(),
+        DeliverySemantics::delivered_unverified()
+    );
+    let details = result.details.unwrap();
+    assert_eq!(
+        details["verification_reason"],
+        "target_replaced_after_action"
+    );
+}
+
+#[test]
+fn a_read_failure_that_is_not_a_replaced_target_stays_an_error() {
+    let mut adapter = adapter(element(Some("old"), &[]), element(Some("new"), &[]));
+    adapter.after = Err(crate::AdapterError::new(ErrorCode::Timeout, "slow"));
+    let error = execute(&adapter, Action::SetValue("new".into())).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Timeout);
+}

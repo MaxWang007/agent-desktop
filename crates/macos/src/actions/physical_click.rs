@@ -36,7 +36,7 @@ pub(crate) fn click_via_bounds(
     if bounds.width <= 0.0 || bounds.height <= 0.0 {
         return Err(
             AdapterError::new(ErrorCode::ActionFailed, "Element has zero-size bounds")
-                .with_suggestion("Element may be hidden or off-screen. Try 'scroll-to' first."),
+                .with_suggestion("Element has no visible area. Open the tab, menu or disclosure that holds it, or run 'scroll-to' if it is in a scrolled area, then take a fresh snapshot."),
         );
     }
     let point = delivery_point(bounds, click.verified_point.as_ref())?;

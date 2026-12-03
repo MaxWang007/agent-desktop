@@ -23,7 +23,8 @@ fn successor(code: &ErrorCode) -> Option<ErrorCode> {
         ErrorCode::SnapshotNotFound => Some(ErrorCode::SandboxNotFound),
         ErrorCode::SandboxNotFound => Some(ErrorCode::PolicyDenied),
         ErrorCode::PolicyDenied => Some(ErrorCode::AppUnresponsive),
-        ErrorCode::AppUnresponsive => Some(ErrorCode::Internal),
+        ErrorCode::AppUnresponsive => Some(ErrorCode::TreeTooLarge),
+        ErrorCode::TreeTooLarge => Some(ErrorCode::Internal),
         ErrorCode::Internal => None,
     }
 }

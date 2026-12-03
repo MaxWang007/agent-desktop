@@ -25,12 +25,8 @@ pub fn execute_with_report_with_context(
     let privacy = crate::storage::private_file_parent::ensure_private(&state_root);
     let (snapshot_id, ref_count) = if privacy.is_ok() {
         let store = RefStore::for_session(context.session_id())?;
-        let snapshot_id = store.latest_snapshot_id()?;
-        let ref_count = match snapshot_id.as_deref() {
-            Some(snapshot_id) => Some(store.load_snapshot(snapshot_id)?.len()),
-            None => None,
-        };
-        (snapshot_id, ref_count)
+        let latest = store.read_latest_snapshot()?;
+        (latest.snapshot_id().map(str::to_string), latest.ref_count())
     } else {
         (None, None)
     };
@@ -63,6 +59,9 @@ pub fn execute_with_report_with_context(
             .map(|surface| surface.as_str())
             .collect::<Vec<_>>(),
     });
+    if let Some(session) = adapter.session_availability() {
+        body["session"] = json!({ "state": session.as_str() });
+    }
     if let Some(artifacts) = artifacts {
         body["artifacts"] = json!(artifacts);
     }

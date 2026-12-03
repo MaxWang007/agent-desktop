@@ -18,7 +18,7 @@ The window commands (`resize-window`, `move-window`, `minimize`, `maximize`, `re
 
 Starts an app, or attaches to a running instance, and returns once its process is running. A running process and a visible window are separate facts, so `window` appears in the result only when the app already has one.
 
-A headless launch (without `--activate`) runs under the front guard on every platform whose adapter reads the front: macOS, Windows, and Linux on X11. The guard reads the focused window and the topmost window before the launch, watches while the launch runs and for 500 ms after, and treats a window as an intruder only when it is new and belongs to the launched program: any process that runs the launched executable (an application that forks and detaches opens its window from a new process, and a single-instance application forwards the launch to its running instance). A window the user opens or switches to is never touched. If the guard cannot read the front, the command fails with `POLICY_DENIED` (`details.kind: focus_unreadable`) before anything is sent; an adapter with no way to read the front, such as Wayland, runs it unguarded. If an intruder takes the focus or the top of the window order, the guard places it below the user's window where the platform can, activates the user's window again, and reads the front back. `focus_returned` is `true` when the read shows the user's front again. If it cannot be restored after 3 tries, `focus_returned` is `false` and `suggestion` names `focus-window`. A window the user switched to is never touched. The same guard runs on a headless `close-app`, `minimize`, `maximize`, `restore`, and on a headless click, toggle, select or key press that can open a window; there `details.focus_returned` carries the result.
+A launch without `--activate` runs under the front guard, headless or headed, on every platform whose adapter reads the front: macOS, Windows, and Linux on X11. The guard reads the focused window and the topmost window before the launch, watches while the launch runs and for 500 ms after, and treats a window as an intruder only when it is new and belongs to the launched program: any process that runs the launched executable (an application that forks and detaches opens its window from a new process, and a single-instance application forwards the launch to its running instance). A window the user opens or switches to is never touched. If the guard cannot read the front, the command fails with `POLICY_DENIED` (`details.kind: focus_unreadable`) before anything is sent; an adapter with no way to read the front, such as Wayland, runs it unguarded. If an intruder takes the focus or the top of the window order, the guard places it below the user's window where the platform can, activates the user's window again, and reads the front back. `focus_returned` is `true` when the read shows the user's front again. If it cannot be restored after 3 tries, `focus_returned` is `false` and `suggestion` names `focus-window`. A window the user switched to is never touched. The same guard runs on a headless `close-app`, `minimize`, `maximize`, `restore`, and on a headless click, toggle, select or key press that can open a window; there `details.focus_returned` carries the result.
 
 ```bash
 agent-desktop launch <APP> [--timeout MS] [--arg VALUE]... [--env KEY=VALUE]... [--cwd PATH] \
@@ -31,7 +31,7 @@ agent-desktop launch <APP> [--timeout MS] [--arg VALUE]... [--env KEY=VALUE]... 
   </thead>
   <tbody>
     <tr><td><code>APP</code></td><td>required</td><td>Application name, bundle ID, or path. The accepted forms depend on the platform.</td></tr>
-    <tr><td><code>--timeout MS</code></td><td><code>30000</code></td><td>Upper bound for the whole launch.</td></tr>
+    <tr><td><code>--timeout MS</code></td><td><code>30000</code></td><td>Upper bound for the whole launch. <code>0</code> uses the 5000 ms standard deadline instead of zero.</td></tr>
     <tr><td><code>--arg VALUE</code></td><td>none</td><td>Command-line argument for the app. Repeatable, order preserved. Write <code>--arg=-x</code> for a value that starts with a hyphen. On a running app, Windows and Linux hand the argument to the instance through the program (<code>delivered_unverified</code>). On macOS an explicit path to an existing file (absolute, <code>./</code>, <code>~/</code>, or a <code>file://</code> URL) opens as a document, and any other argument refuses with <code>not_delivered</code>.</td></tr>
     <tr><td><code>--env KEY=VALUE</code></td><td>none</td><td>Environment variable for the launched process. Repeatable. A repeated key is <code>INVALID_ARGS</code>.</td></tr>
     <tr><td><code>--cwd PATH</code></td><td>none</td><td>Working directory for the launched process.</td></tr>
@@ -96,7 +96,7 @@ Platform limits: the accepted `APP` forms differ by OS. See [macOS](/desktop/pla
 Quits an app and all its windows, and succeeds only after the process is seen gone. No command closes a single window: click that window's Close button instead.
 
 ```bash
-agent-desktop close-app <APP> [--force]
+agent-desktop close-app <APP> [--window-id ID] [--force]
 ```
 
 <table>
@@ -105,6 +105,7 @@ agent-desktop close-app <APP> [--force]
   </thead>
   <tbody>
     <tr><td><code>APP</code></td><td>required</td><td>Application name as <code>list-apps</code> prints it.</td></tr>
+    <tr><td><code>--window-id</code></td><td>none</td><td>Window ID from <code>list-windows</code>. With several running copies of <code>APP</code>, closes the copy that owns the window; without it the command returns <code>AMBIGUOUS_TARGET</code>.</td></tr>
     <tr><td><code>--force</code></td><td>off</td><td>Terminate the process instead of quitting gracefully.</td></tr>
   </tbody>
 </table>
@@ -225,6 +226,8 @@ agent-desktop list-windows [--app NAME] [--timeout-ms MS]
   ]
 }
 ```
+
+On macOS, a window on another Space or in full screen is listed when the window server places it on a Space other than the active one, so it does not need the Space to be active. A window that no Space holds is a hidden helper and is not listed.
 
 `accessible: false` means semantic commands cannot reach that window; it still accepts screenshots and coordinate input. Errors: `APP_NOT_FOUND` for an unknown `--app`, `APP_UNRESPONSIVE` for a stopped app, and `TIMEOUT` when a busy app left every window unanswered. A timeout is not an empty list.
 
@@ -347,6 +350,8 @@ agent-desktop move-window --x=X --y=Y [--app NAME] [--window-id ID]
 </table>
 
 The result has the same shape as [`resize-window`](#resize-window), with step label `window_move`, request fields `x` and `y`, and `details.verification_scope: "window_position"`. Errors and platform limits are the same as `resize-window`.
+
+On macOS, a window cannot pass the edge of its display or the menu bar. When the system stops the window short of the requested position and it stays there, the move returns `delivered_unverified` with `details.position_held: true` and the position it reached in `details.observed_position`. A window already at that edge, asked to go past it, reports the position it never left the same way. `resize-window` reports a held size the same way, with `details.size_held` and `details.observed_size`, including a window already at its size limit. The hold is reported once a live reading stays put, so a request the system refuses at the window's current geometry returns this report instead of `TIMEOUT`.
 
 ## minimize
 

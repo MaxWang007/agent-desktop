@@ -18,9 +18,11 @@ pub(crate) enum WaitMode {
         text: String,
         count: Option<usize>,
         app: Option<String>,
+        window_id: Option<String>,
     },
     Menu {
         app: Option<String>,
+        window_id: Option<String>,
         open: bool,
     },
     Notification {
@@ -29,6 +31,7 @@ pub(crate) enum WaitMode {
     },
     Surface {
         app: Option<String>,
+        window_id: Option<String>,
         kind: Option<crate::SnapshotSurface>,
     },
     Event {
@@ -49,18 +52,21 @@ impl WaitMode {
             Some(SurfaceWait::Menu) => {
                 return Ok(Self::Menu {
                     app: args.app,
+                    window_id: args.mode.window_id,
                     open: true,
                 });
             }
             Some(SurfaceWait::MenuClosed) => {
                 return Ok(Self::Menu {
                     app: args.app,
+                    window_id: args.mode.window_id,
                     open: false,
                 });
             }
             Some(SurfaceWait::Open(kind)) => {
                 return Ok(Self::Surface {
                     app: args.app,
+                    window_id: args.mode.window_id,
                     kind,
                 });
             }
@@ -100,6 +106,7 @@ impl WaitMode {
                 text,
                 count: args.predicate.count,
                 app: args.app,
+                window_id: args.mode.window_id,
             });
         }
         Err(missing_wait_mode())
@@ -131,6 +138,7 @@ pub(crate) fn validate_wait_mode(args: &WaitArgs) -> Result<(), AppError> {
         ));
     }
     validate_event_filters(args)?;
+    validate_window_id_scope(args)?;
     let selected = [
         args.mode.ms.is_some(),
         args.mode.element.is_some(),
@@ -156,6 +164,26 @@ pub(crate) fn ambiguous_wait_mode() -> AppError {
         "wait accepts exactly one mode",
         "Use one of: ms, --element, --window, --text, --menu, --menu-closed, --notification, or --event.",
     )
+}
+
+/// `--window-id` scopes a text wait to one window and a menu or surface wait
+/// to the application instance that owns the window. Any other mode has no
+/// window to scope, so the flag is refused instead of ignored.
+fn validate_window_id_scope(args: &WaitArgs) -> Result<(), AppError> {
+    if args.mode.window_id.is_none() || args.mode.event.is_some() {
+        return Ok(());
+    }
+    let scopes_window = matches!(
+        args.mode.surface,
+        Some(SurfaceWait::Menu | SurfaceWait::MenuClosed | SurfaceWait::Open(_))
+    ) || (args.mode.text.is_some() && args.mode.surface.is_none());
+    if scopes_window {
+        return Ok(());
+    }
+    Err(AppError::invalid_input_with_suggestion(
+        "--window-id applies to --text, --surface, --menu, --menu-closed and --event waits",
+        "Remove --window-id, or pair it with one of those modes.",
+    ))
 }
 
 fn validate_event_filters(args: &WaitArgs) -> Result<(), AppError> {

@@ -167,6 +167,40 @@ fn a_silent_handshake_releases_the_socket_before_returning() {
 }
 
 #[test]
+fn a_resetting_display_resolves_its_host_once() {
+    use std::net::{SocketAddr, TcpListener};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let observed = accepted.clone();
+    let server = std::thread::spawn(move || {
+        for _ in 0..super::RESET_RETRY_ATTEMPTS {
+            let (socket, _) = listener.accept().expect("connection");
+            observed.fetch_add(1, Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    let mut resolutions = 0;
+    let answer = super::connect_with("127.0.0.1:0", |_, _| {
+        resolutions += 1;
+        Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))])
+    });
+    server.join().expect("server ended");
+    assert!(
+        answer.is_err(),
+        "a display that keeps resetting never answers"
+    );
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        usize::try_from(super::RESET_RETRY_ATTEMPTS).expect("attempt budget")
+    );
+    assert_eq!(resolutions, 1, "no reset retry resolved the display again");
+}
+
+#[test]
 fn blocked_resolvers_hold_capacity_after_timeout_and_recover_on_exit() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -206,4 +240,73 @@ fn blocked_resolvers_hold_capacity_after_timeout_and_recover_on_exit() {
     assert_eq!(answer, None);
     assert!(!ran.load(Ordering::SeqCst));
     assert_eq!(POOL.start(|| 42).finish(deadline(2_000)), Some(42));
+}
+
+fn reset() -> super::ConnectError {
+    super::ConnectError::IoError(std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+}
+
+#[test]
+fn a_reset_handshake_is_retried_until_the_display_answers() {
+    let mut attempts = 0;
+    let answer = super::attempt_with_reset_retry(
+        || {
+            attempts += 1;
+            if attempts < 3 { Err(reset()) } else { Ok(7) }
+        },
+        4,
+        Duration::ZERO,
+    );
+    assert_eq!(answer.expect("the third handshake answers"), 7);
+    assert_eq!(attempts, 3);
+}
+
+#[test]
+fn a_handshake_that_keeps_resetting_stops_after_the_attempt_budget() {
+    let mut attempts = 0;
+    let answer: Result<u8, super::ConnectError> = super::attempt_with_reset_retry(
+        || {
+            attempts += 1;
+            Err(reset())
+        },
+        4,
+        Duration::ZERO,
+    );
+    assert!(answer.is_err(), "a display that never answers is a failure");
+    assert_eq!(attempts, 4);
+}
+
+#[test]
+fn a_handshake_that_is_not_a_reset_is_never_retried() {
+    let mut attempts = 0;
+    let answer: Result<u8, super::ConnectError> = super::attempt_with_reset_retry(
+        || {
+            attempts += 1;
+            Err(super::ConnectError::IoError(std::io::Error::from(
+                std::io::ErrorKind::ConnectionRefused,
+            )))
+        },
+        4,
+        Duration::ZERO,
+    );
+    assert!(answer.is_err());
+    assert_eq!(attempts, 1);
+}
+
+#[test]
+fn a_cancelled_reader_does_not_retry_a_reset_handshake() {
+    let cancelled = std::sync::Arc::new(std::sync::Mutex::new((true, Vec::new())));
+    super::CURRENT.with_borrow_mut(|current| *current = Some(cancelled));
+    let mut attempts = 0;
+    let answer: Result<u8, super::ConnectError> = super::attempt_with_reset_retry(
+        || {
+            attempts += 1;
+            Err(reset())
+        },
+        4,
+        Duration::ZERO,
+    );
+    super::CURRENT.with_borrow_mut(|current| *current = None);
+    assert!(answer.is_err());
+    assert_eq!(attempts, 1);
 }

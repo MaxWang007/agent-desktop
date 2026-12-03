@@ -25,6 +25,7 @@ pub(super) struct RuleAdapter {
     pub(super) strict: AtomicU32,
     pub(super) anchors: AtomicU32,
     pub(super) anchored: Mutex<Option<RefEntry>>,
+    pub(super) dead_token: bool,
 }
 
 impl RuleAdapter {
@@ -39,6 +40,7 @@ impl RuleAdapter {
             strict: AtomicU32::new(0),
             anchors: AtomicU32::new(0),
             anchored: Mutex::new(None),
+            dead_token: false,
         }
     }
 
@@ -112,6 +114,11 @@ impl ObservationOps for RuleAdapter {
         _deadline: Deadline,
     ) -> Result<NativeHandle, AdapterError> {
         self.strict.fetch_add(1, Ordering::SeqCst);
+        if self.dead_token {
+            return Err(super::super::resolve_errors::element_token_stale(
+                _entry, "dead", None,
+            ));
+        }
         Ok(NativeHandle::new("strict"))
     }
 

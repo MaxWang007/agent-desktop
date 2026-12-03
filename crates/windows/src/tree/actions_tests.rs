@@ -20,6 +20,8 @@ fn inert_reads() -> Vec<(TreeProperty, PropertyOutcome)> {
         (TreeProperty::ToggleAvailable, known_flag(false)),
         (TreeProperty::ExpandCollapseAvailable, known_flag(false)),
         (TreeProperty::SelectionItemAvailable, known_flag(false)),
+        (TreeProperty::SelectionAvailable, known_flag(false)),
+        (TreeProperty::TextAvailable, known_flag(false)),
         (TreeProperty::ValueAvailable, known_flag(false)),
         (TreeProperty::RangeValueAvailable, known_flag(false)),
         (TreeProperty::ScrollAvailable, known_flag(false)),
@@ -129,6 +131,7 @@ fn every_emitted_action_is_a_member_of_core_capability_vocabulary() {
         (TreeProperty::ToggleAvailable, known_flag(true)),
         (TreeProperty::ExpandCollapseAvailable, known_flag(true)),
         (TreeProperty::SelectionItemAvailable, known_flag(true)),
+        (TreeProperty::TextAvailable, known_flag(true)),
         (TreeProperty::ValueAvailable, known_flag(true)),
         (TreeProperty::ValueIsReadOnly, known_flag(false)),
         (TreeProperty::RangeValueAvailable, known_flag(true)),
@@ -157,6 +160,7 @@ fn every_emitted_action_is_a_member_of_core_capability_vocabulary() {
             capability::COLLAPSE.to_string(),
             capability::SELECT.to_string(),
             capability::SET_VALUE.to_string(),
+            capability::TYPE_TEXT.to_string(),
             capability::SCROLL.to_string(),
             capability::SCROLL_TO.to_string(),
             capability::SET_FOCUS.to_string(),
@@ -169,7 +173,6 @@ fn every_emitted_action_is_a_member_of_core_capability_vocabulary() {
         capability::PRESS_KEY,
         capability::KEY_DOWN,
         capability::KEY_UP,
-        capability::TYPE_TEXT,
         capability::HOVER,
         capability::DRAG,
         capability::CHECK,
@@ -183,13 +186,14 @@ fn every_emitted_action_is_a_member_of_core_capability_vocabulary() {
         );
     }
 
-    let isolated_cases: [(TreeProperty, &[&str]); 3] = [
+    let isolated_cases: [(TreeProperty, &[&str]); 4] = [
         (TreeProperty::ToggleAvailable, &[capability::TOGGLE]),
         (
             TreeProperty::ExpandCollapseAvailable,
             &[capability::EXPAND, capability::COLLAPSE],
         ),
         (TreeProperty::SelectionItemAvailable, &[capability::SELECT]),
+        (TreeProperty::SelectionAvailable, &[capability::SELECT]),
     ];
     for (property, expected) in isolated_cases {
         let mut reads = inert_reads();
@@ -316,4 +320,48 @@ fn a_combo_box_without_selection_items_still_advertises_select() {
     ));
     let actions = resolve_actions(&ElementProperties::from_reads(reads));
     assert!(known_actions(&actions).contains(&capability::SELECT.to_string()));
+}
+
+fn text_editor_reads() -> Vec<(TreeProperty, PropertyOutcome)> {
+    let mut reads = inert_reads();
+    reads.retain(|(property, _)| {
+        !matches!(
+            property,
+            TreeProperty::TextAvailable | TreeProperty::IsKeyboardFocusable
+        )
+    });
+    reads.push((TreeProperty::TextAvailable, known_flag(true)));
+    reads.push((TreeProperty::IsKeyboardFocusable, known_flag(true)));
+    reads
+}
+
+#[test]
+fn a_focusable_text_pattern_editor_advertises_type_text_and_is_ref_able() {
+    let actions = resolve_actions(&ElementProperties::from_reads(text_editor_reads()));
+    assert!(known_actions(&actions).contains(&capability::TYPE_TEXT.to_string()));
+    assert!(is_ref_able_role_actions("group", known_actions(&actions)));
+}
+
+#[test]
+fn a_text_pattern_without_focusability_advertises_no_typing() {
+    let mut reads = text_editor_reads();
+    reads.retain(|(property, _)| *property != TreeProperty::IsKeyboardFocusable);
+    reads.push((TreeProperty::IsKeyboardFocusable, known_flag(false)));
+    let actions = resolve_actions(&ElementProperties::from_reads(reads));
+    assert!(!known_actions(&actions).contains(&capability::TYPE_TEXT.to_string()));
+}
+
+#[test]
+fn a_secure_or_read_only_text_pattern_advertises_no_typing() {
+    for gate in [
+        (TreeProperty::IsPassword, known_flag(true)),
+        (TreeProperty::ValueIsReadOnly, known_flag(true)),
+    ] {
+        let mut reads = text_editor_reads();
+        reads.retain(|(property, _)| *property != TreeProperty::ValueAvailable);
+        reads.push((TreeProperty::ValueAvailable, known_flag(true)));
+        reads.push(gate);
+        let actions = resolve_actions(&ElementProperties::from_reads(reads));
+        assert!(!known_actions(&actions).contains(&capability::TYPE_TEXT.to_string()));
+    }
 }

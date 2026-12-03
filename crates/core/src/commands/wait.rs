@@ -2,11 +2,11 @@ use crate::{
     AppError, ErrorCode,
     adapter::{PlatformAdapter, WindowFilter},
     commands::{
-        helpers::resolve_app,
+        wait_app_surface::{AppScope, wait_for_menu, wait_for_surface},
         wait_element::{ElementWaitInput, wait_for_element},
         wait_mode::WaitMode,
         wait_notification,
-        wait_surface::{self, SurfaceWait},
+        wait_surface::SurfaceWait,
         wait_text_match, wait_timeout,
     },
     context::CommandContext,
@@ -63,8 +63,16 @@ pub fn execute(
             }
             Ok(json!({ "waited_ms": ms }))
         }
-        WaitMode::Menu { app, open } => wait_for_menu(app, open, timeout_ms, adapter),
-        WaitMode::Surface { app, kind } => wait_for_surface(app, kind, timeout_ms, adapter),
+        WaitMode::Menu {
+            app,
+            window_id,
+            open,
+        } => wait_for_menu(AppScope { app, window_id }, open, timeout_ms, adapter),
+        WaitMode::Surface {
+            app,
+            window_id,
+            kind,
+        } => wait_for_surface(AppScope { app, window_id }, kind, timeout_ms, adapter),
         WaitMode::Notification { app, text } => {
             wait_notification::wait_for_notification(app, text, timeout_ms, adapter, context)
         }
@@ -78,11 +86,17 @@ pub fn execute(
             context,
         ),
         WaitMode::Window { title, app } => wait_for_window(title, app, timeout_ms, adapter),
-        WaitMode::Text { text, count, app } => wait_for_text(
+        WaitMode::Text {
+            text,
+            count,
+            app,
+            window_id,
+        } => wait_for_text(
             TextWaitInput {
                 text,
                 expected_count: count,
                 app,
+                window_id,
                 timeout_ms,
             },
             adapter,
@@ -105,82 +119,6 @@ pub fn execute(
             context.event_baseline().cloned(),
         ),
     }
-}
-
-fn wait_for_menu(
-    app: Option<String>,
-    open: bool,
-    timeout_ms: u64,
-    adapter: &dyn PlatformAdapter,
-) -> Result<Value, AppError> {
-    let start = Instant::now();
-    let deadline = crate::Deadline::at(start, timeout_ms)?;
-    let target = resolve_app(app.as_deref(), adapter, deadline).map_err(|error| match error {
-        AppError::Adapter(error) => wait_timeout::menu(error, timeout_ms),
-        other => other,
-    })?;
-    let process = crate::commands::helpers::process_identity(&target)?;
-    adapter
-        .wait_for_menu(process.clone(), open, deadline)
-        .map_err(|error| {
-            wait_timeout::menu(
-                crate::ref_action::ref_action_wait_support::with_exited_process_state(
-                    adapter, process, error, deadline,
-                ),
-                timeout_ms,
-            )
-        })?;
-    let elapsed = start.elapsed().as_millis();
-    Ok(json!({ "found": true, "elapsed_ms": elapsed }))
-}
-
-/// Polls the application's surface list until one of the asked kind is open.
-/// A kind the platform cannot show is refused before the wait starts.
-fn wait_for_surface(
-    app: Option<String>,
-    kind: Option<crate::SnapshotSurface>,
-    timeout_ms: u64,
-    adapter: &dyn PlatformAdapter,
-) -> Result<Value, AppError> {
-    if let Some(kind) = kind {
-        adapter.check_surface_support(kind)?;
-    }
-    let start = Instant::now();
-    let deadline = crate::Deadline::at(start, timeout_ms)?;
-    let target = resolve_app(app.as_deref(), adapter, deadline)?;
-    let process = crate::commands::helpers::process_identity(&target)?;
-    let open = |surfaces: &[crate::SurfaceInfo]| {
-        surfaces
-            .iter()
-            .find(|surface| wait_surface::is_kind(surface, kind))
-            .cloned()
-    };
-    let mut last_observed = None;
-    let mut last_error = None;
-    loop {
-        match adapter.list_surfaces(process.clone(), deadline) {
-            Ok(surfaces) => {
-                if let Some(surface) = open(&surfaces) {
-                    return Ok(json!({
-                        "found": true,
-                        "surface": surface,
-                        "elapsed_ms": start.elapsed().as_millis(),
-                    }));
-                }
-                last_observed = Some(surfaces);
-            }
-            Err(error) if wait_timeout::is_deadline_expired(&error) => break,
-            Err(error) if error.is_retryable_poll_failure() => {
-                last_error = Some(json!({ "code": error.code.as_str(), "message": error.message }));
-            }
-            Err(error) => return Err(error.into()),
-        }
-        if deadline.is_expired() {
-            break;
-        }
-        deadline.pause(Duration::from_millis(100));
-    }
-    wait_timeout::surface(kind, timeout_ms, last_observed.as_deref(), last_error)
 }
 
 fn wait_for_window(
@@ -242,6 +180,7 @@ struct TextWaitInput {
     text: String,
     expected_count: Option<usize>,
     app: Option<String>,
+    window_id: Option<String>,
     timeout_ms: u64,
 }
 
@@ -254,11 +193,15 @@ fn wait_for_text(
         text,
         expected_count,
         app,
+        window_id,
         timeout_ms,
     } = input;
     let start = Instant::now();
     let deadline = crate::Deadline::at(start, timeout_ms)?;
-    let opts = crate::adapter::TreeOptions::default();
+    let opts = crate::adapter::TreeOptions {
+        max_depth: crate::locator::live_locator::ObservationRequest::MAX_RAW_DEPTH,
+        ..crate::adapter::TreeOptions::default()
+    };
     let normalized_text = search_text::normalize(&text);
     let mut scheduler = super::wait_scheduler::WaitScheduler::new(
         adapter,
@@ -271,7 +214,13 @@ fn wait_for_text(
     let mut last_error = None;
 
     loop {
-        match snapshot::build(adapter, &opts, app.as_deref(), None, deadline) {
+        match snapshot::build(
+            adapter,
+            &opts,
+            app.as_deref(),
+            window_id.as_deref(),
+            deadline,
+        ) {
             Ok(mut result) => {
                 let matches = wait_text_match::find(&result.tree, &normalized_text, expected_count);
                 let matched = match expected_count {
@@ -318,7 +267,7 @@ fn wait_for_text(
             }
             Err(AppError::Adapter(mut err)) if err.code == ErrorCode::AmbiguousTarget => {
                 err.suggestion = Some(
-                    "Use `wait --window <title> --app <app>` to wait for the target window, or run `list-windows` and inspect it with `snapshot --window-id <id>`.".into(),
+                    "Run `list-windows`, then repeat the wait with `--window-id <id>` for the window that holds the text; `wait --window <title> --app <app>` waits for the window itself.".into(),
                 );
                 return Err(err.into());
             }
@@ -385,3 +334,7 @@ mod deadline_tests;
 #[cfg(test)]
 #[path = "wait_window_retry_tests.rs"]
 mod window_retry_tests;
+
+#[cfg(test)]
+#[path = "wait_window_scope_tests.rs"]
+mod window_scope_tests;

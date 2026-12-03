@@ -39,7 +39,9 @@ pub(crate) fn states_from_element(
             states.push(state::INDETERMINATE.into());
         }
     }
-    if attrs.states.control.selected == Some(true) {
+    let chosen_by_value =
+        reports_selection_as_value(role) && value_is_checked(attrs.value.as_deref());
+    if attrs.states.control.selected == Some(true) || chosen_by_value {
         states.push(state::SELECTED.into());
     }
     if attrs.states.semantic.hidden == Some(true) {
@@ -96,6 +98,10 @@ pub(crate) fn parse_checked_value(value: &str) -> Option<bool> {
         "0" | "false" | "no" | "off" | "unchecked" => Some(false),
         _ => None,
     }
+}
+
+fn reports_selection_as_value(role: &str) -> bool {
+    matches!(role, "radiobutton" | "tab")
 }
 
 fn value_is_checked(value: Option<&str>) -> bool {

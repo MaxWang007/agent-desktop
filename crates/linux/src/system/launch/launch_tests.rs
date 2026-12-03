@@ -306,6 +306,10 @@ fn a_reused_instance_says_the_environment_and_directory_were_dropped() {
         Ok(focus_answer(None, true))
     });
     assert!(created.guidance.suggestion.is_none());
+    let appeared = conclude(&owner(), None, &with_env, LaunchArrival::Appeared, |_| {
+        Ok(focus_answer(None, true))
+    });
+    assert!(appeared.guidance.suggestion.is_none());
     let plain = conclude(&owner(), None, &options(), LaunchArrival::Attached, |_| {
         Ok(focus_answer(None, true))
     });

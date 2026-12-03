@@ -77,7 +77,7 @@ fn an_expired_deadline_mid_walk_still_closes_the_snapshot_handle() {
 /// poll.
 #[test]
 fn menus_open_for_takes_one_snapshot_regardless_of_target_count() {
-    let live: Vec<ProcessId> = crate::system::app_ops::process_snapshot()
+    let live: Vec<ProcessId> = crate::system::process_table::process_snapshot()
         .expect("the process snapshot enumerates")
         .into_iter()
         .map(|row| row.pid)

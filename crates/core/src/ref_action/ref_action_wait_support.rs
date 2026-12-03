@@ -153,11 +153,15 @@ pub(crate) fn note_preparatory_scroll(mut error: AdapterError) -> AdapterError {
 /// delivered moved nothing. The exception is a ref that no longer resolves:
 /// the adapter looks it up again after the scroll, so a stale, ambiguous or
 /// missing element is evidence the view moved even though it says
-/// `not_delivered`.
+/// `not_delivered`. A scroll that ran out of time was in motion when it
+/// stopped, so its own `not_delivered` proves nothing about the view.
 pub(crate) fn scroll_was_sent(error: &AdapterError) -> bool {
     let after_the_scroll = matches!(
         error.code,
-        ErrorCode::StaleRef | ErrorCode::AmbiguousTarget | ErrorCode::ElementNotFound
+        ErrorCode::StaleRef
+            | ErrorCode::AmbiguousTarget
+            | ErrorCode::ElementNotFound
+            | ErrorCode::Timeout
     );
     if after_the_scroll {
         return true;
@@ -205,3 +209,7 @@ pub(crate) fn require_route_before_scroll(
         .refuse_before_scroll(handle, request, lease)
         .map_err(crate::ref_action::mark_pre_dispatch_resolution_failure)
 }
+
+#[cfg(test)]
+#[path = "ref_action_scroll_sent_tests.rs"]
+mod scroll_sent_tests;

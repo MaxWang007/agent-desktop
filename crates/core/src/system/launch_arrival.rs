@@ -37,8 +37,8 @@ impl LaunchArrival {
         }
     }
 
-    pub const fn created(self) -> bool {
-        matches!(self, Self::Spawned)
+    pub const fn reused_running_instance(self) -> bool {
+        matches!(self, Self::Attached | Self::Forwarded)
     }
 
     pub const fn facts(self) -> LaunchFacts {

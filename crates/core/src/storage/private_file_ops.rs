@@ -99,6 +99,17 @@ pub trait PrivateFileOps: Send + Sync {
     fn ensure_private(&self, path: &Path) -> std::io::Result<()> {
         crate::storage::private_file_parent::ensure_private_portable(path)
     }
+
+    /// Whether the existing directory at `path`, described by `meta`, is owned
+    /// by the current user. An error means the platform could not establish
+    /// the owner, which callers treat as a refusal and never as ownership.
+    fn directory_owned_by_current_user(
+        &self,
+        path: &Path,
+        meta: &std::fs::Metadata,
+    ) -> std::io::Result<bool> {
+        crate::storage::state_root::portable_directory_owner_matches(path, meta)
+    }
 }
 
 struct PortablePrivateFileOps;

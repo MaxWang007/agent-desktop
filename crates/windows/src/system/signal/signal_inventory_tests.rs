@@ -18,6 +18,27 @@ fn a_non_timeout_native_failure_is_remapped_to_app_unresponsive() {
 }
 
 #[test]
+fn a_remapped_failure_keeps_the_native_diagnostics_and_suggestion() {
+    let native = AdapterError::internal("EnumWindows failed to enumerate top-level windows")
+        .with_platform_detail("Win32 error: 5; station: Service-0x0-3e7$; desktop: Default")
+        .with_details(serde_json::json!({ "win32_error": 5, "kind": "native" }))
+        .with_suggestion("Run in the interactive session");
+    let mapped = remap_native_failure(native);
+
+    let details = mapped.details.as_ref().expect("details");
+    assert_eq!(details["kind"], "native_enumeration_failure");
+    assert_eq!(details["win32_error"], 5);
+    assert_eq!(
+        mapped.platform_detail.as_deref(),
+        Some("Win32 error: 5; station: Service-0x0-3e7$; desktop: Default")
+    );
+    assert_eq!(
+        mapped.suggestion.as_deref(),
+        Some("Run in the interactive session")
+    );
+}
+
+#[test]
 fn a_timeout_native_failure_passes_through_unchanged() {
     let timeout = AdapterError::timeout("Operation exceeded its deadline");
     let mapped = remap_native_failure(timeout);

@@ -103,5 +103,13 @@ fn ensure_directory_path(path: &Path) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn ensure_directory_path(path: &Path) -> std::io::Result<()> {
+    if path
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(super::private_file::invalid_input(
+            "private file parent must not contain parent traversal",
+        ));
+    }
     std::fs::create_dir_all(path)
 }

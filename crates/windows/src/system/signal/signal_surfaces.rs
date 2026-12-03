@@ -5,8 +5,8 @@ use agent_desktop_core::{
 };
 
 use crate::system::menu::menu_state;
+use crate::system::window::frame_identity::application_pid;
 use crate::system::window::window_enum::{WindowHandle, enumerate_top_level};
-use crate::system::window::window_identity;
 use crate::system::window::window_ops::passes_filter;
 use crate::tree::automation::root_from_hwnd;
 use crate::tree::surfaces::window_is_modal_sheet;
@@ -128,7 +128,7 @@ fn sheet_surfaces(
         if index > 0 {
             deadline.ensure_remaining()?;
         }
-        let Some(pid) = window_identity::live_window_owner(handle) else {
+        let Some(pid) = application_pid(handle) else {
             continue;
         };
         let Some(target) = targets.get(&pid) else {

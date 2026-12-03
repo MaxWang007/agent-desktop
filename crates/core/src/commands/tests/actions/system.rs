@@ -98,6 +98,7 @@ fn close(app: &str, force: bool, adapter: &AppStub) -> Result<Value, AppError> {
     let policy = InteractionPolicy::headless();
     close_app::execute(
         CloseAppArgs {
+            window_id: None,
             app: app.into(),
             force,
             policy,

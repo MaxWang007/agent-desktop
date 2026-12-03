@@ -3,8 +3,9 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{Builder, Deadline, ErrorCode, SharedBus};
+use super::{Deadline, ErrorCode, SharedBus};
 use crate::system::registry::read_registry;
+use zbus::connection::Builder;
 
 struct Registry;
 

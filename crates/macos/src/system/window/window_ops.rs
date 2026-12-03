@@ -1,4 +1,4 @@
-use agent_desktop_core::{AdapterError, Deadline, ErrorCode, WindowInfo, WindowOp};
+use agent_desktop_core::{AdapterError, Deadline, ErrorCode, Rect, WindowInfo, WindowOp};
 
 /// A window whose accessibility attribute is read-only (an alert with no
 /// minimize button, a fixed-size panel) cannot do the operation. The refusal
@@ -22,6 +22,7 @@ fn ensure_window_capability(
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
+    use crate::system::window::window_geometry_watch::GeometryAxis;
     use accessibility_sys::{
         kAXPositionAttribute, kAXSizeAttribute, kAXValueTypeCGPoint, kAXValueTypeCGSize,
     };
@@ -37,10 +38,15 @@ mod imp {
         fn AXValueCreate(value_type: u32, value_ptr: *const c_void) -> *mut c_void;
     }
 
-    pub fn execute(win: &WindowInfo, op: WindowOp, deadline: Deadline) -> Result<(), AdapterError> {
+    pub fn execute(
+        win: &WindowInfo,
+        op: WindowOp,
+        deadline: Deadline,
+    ) -> Result<Option<Rect>, AdapterError> {
         tracing::debug!(operation = ?op, "system: window operation");
         deadline.ensure_remaining()?;
-        let win_el = crate::system::window::window_resolve::window_element_for_info(win, deadline)?;
+        let win_el =
+            crate::system::window::window_resolve::window_element_for_command(win, deadline)?;
         match op {
             WindowOp::Resize { width, height } => {
                 require_settable(&win_el, kAXSizeAttribute, "resized", deadline)?;
@@ -49,12 +55,12 @@ mod imp {
             WindowOp::Move { x, y } => set_position(&win_el, x, y, deadline),
             WindowOp::Minimize => {
                 require_settable(&win_el, "AXMinimized", "minimized", deadline)?;
-                set_minimized(&win_el, true, deadline)
+                set_minimized(&win_el, true, deadline).map(|()| None)
             }
             WindowOp::Maximize => maximize_to_main_display(&win_el, deadline),
             WindowOp::Restore => {
                 require_settable(&win_el, "AXMinimized", "restored", deadline)?;
-                set_minimized(&win_el, false, deadline)
+                set_minimized(&win_el, false, deadline).map(|()| None)
             }
         }
     }
@@ -72,7 +78,7 @@ mod imp {
     fn maximize_to_main_display(
         el: &crate::tree::AXElement,
         deadline: Deadline,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<Option<Rect>, AdapterError> {
         require_settable(el, kAXSizeAttribute, "maximized", deadline)?;
         let current = crate::tree::element_bounds::read_bounds_with_deadline(el, deadline)?;
         let work_area = crate::system::display_work_area::for_window(current, deadline)?;
@@ -87,7 +93,7 @@ mod imp {
         width: f64,
         height: f64,
         deadline: Deadline,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<Option<Rect>, AdapterError> {
         validate_size(width, height)?;
         prepare(el, deadline)?;
         let size = CGSize::new(width, height);
@@ -107,13 +113,13 @@ mod imp {
         finish(el, err, "resize window", deadline)?;
         crate::system::window::window_postcondition::wait_for_geometry(
             el,
-            agent_desktop_core::Rect {
+            GeometryAxis::Size,
+            Rect {
                 x: 0.0,
                 y: 0.0,
                 width,
                 height,
             },
-            false,
             deadline,
         )
     }
@@ -123,7 +129,7 @@ mod imp {
         x: f64,
         y: f64,
         deadline: Deadline,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<Option<Rect>, AdapterError> {
         validate_position(x, y)?;
         prepare(el, deadline)?;
         let point = CGPoint::new(x, y);
@@ -145,13 +151,13 @@ mod imp {
         finish(el, err, "move window", deadline)?;
         crate::system::window::window_postcondition::wait_for_geometry(
             el,
-            agent_desktop_core::Rect {
+            GeometryAxis::Position,
+            Rect {
                 x,
                 y,
                 width: 0.0,
                 height: 0.0,
             },
-            true,
             deadline,
         )
     }
@@ -351,7 +357,7 @@ mod imp {
         _win: &WindowInfo,
         _op: WindowOp,
         _deadline: Deadline,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<Option<Rect>, AdapterError> {
         Err(AdapterError::not_supported("window_op"))
     }
 }

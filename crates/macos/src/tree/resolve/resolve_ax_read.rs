@@ -150,7 +150,7 @@ fn read_value<T>(
 pub(crate) fn classify_ax_read(error: i32, attribute: &str) -> Result<bool, AdapterError> {
     use accessibility_sys::{
         kAXErrorAPIDisabled, kAXErrorAttributeUnsupported, kAXErrorCannotComplete,
-        kAXErrorInvalidUIElement, kAXErrorNoValue, kAXErrorSuccess,
+        kAXErrorIllegalArgument, kAXErrorInvalidUIElement, kAXErrorNoValue, kAXErrorSuccess,
     };
 
     if error == kAXErrorSuccess {
@@ -173,14 +173,29 @@ pub(crate) fn classify_ax_read(error: i32, attribute: &str) -> Result<bool, Adap
             "retryable": false,
         })));
     }
+    if error == kAXErrorInvalidUIElement || error == kAXErrorIllegalArgument {
+        return Err(destroyed_element_error(attribute, error));
+    }
     let label = if error == kAXErrorCannotComplete {
         "kAXErrorCannotComplete"
-    } else if error == kAXErrorInvalidUIElement {
-        "kAXErrorInvalidUIElement"
     } else {
         "unclassified AXError"
     };
     Err(incomplete_read_error(attribute, label, error))
+}
+
+#[cfg(target_os = "macos")]
+fn destroyed_element_error(attribute: &str, error: i32) -> AdapterError {
+    AdapterError::stale_ref_because(format!(
+        "The element no longer exists: reading {attribute} returned AXError {error}"
+    ))
+    .with_details(serde_json::json!({
+        "kind": "resolution_ax_read",
+        "attribute": attribute,
+        "ax_error": error,
+        "complete": false,
+        "retryable": false,
+    }))
 }
 
 #[cfg(target_os = "macos")]

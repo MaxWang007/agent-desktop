@@ -1,7 +1,6 @@
 use agent_desktop_core::{
     AdapterError, AppInfo, Deadline, DeliverySemantics, ErrorCode, ProcessId,
 };
-use std::time::Duration;
 
 use super::app_ops::is_protected_process;
 #[cfg(target_os = "windows")]
@@ -10,8 +9,6 @@ use super::close_outcome::CloseOutcome;
 use super::process_identity;
 #[cfg(target_os = "windows")]
 use super::runtime::hresult::{adapter_error_from_win32, win32_last_error};
-
-const EXIT_POLL: Duration = Duration::from_millis(25);
 
 pub(crate) fn close_app_report(
     app: &AppInfo,
@@ -60,7 +57,7 @@ fn close_verified(
     if dispatch == CloseDispatch::AlreadyGone {
         return Ok(CloseOutcome::AlreadyGone);
     }
-    wait_for_exit(&app.name, app.pid, instance, force, deadline)?;
+    super::close_wait::wait_for_exit(&app.name, app.pid, instance, force, deadline)?;
     Ok(CloseOutcome::Exited)
 }
 
@@ -118,7 +115,7 @@ fn graceful_close(
 /// earlier post in this very loop. The fan-out therefore keeps going and only
 /// surfaces a failure when **no** window accepted the request and at least
 /// one post actually failed; when at least one post succeeded,
-/// `wait_for_exit`'s independent process-gone re-read is the source of truth,
+/// `close_wait::wait_for_exit`'s independent process-gone re-read is the source of truth,
 /// not the count of successful posts. That is also why a deadline that
 /// expires mid-fan-out stops the loop instead of failing it: a request
 /// already posted may already be closing the app, so reporting `not_delivered`
@@ -242,36 +239,6 @@ fn force_terminate(
     Ok(CloseDispatch::Sent)
 }
 
-#[cfg(target_os = "windows")]
-fn wait_for_exit(
-    id: &str,
-    pid: ProcessId,
-    instance: &str,
-    force: bool,
-    deadline: Deadline,
-) -> Result<(), AdapterError> {
-    loop {
-        if process_observed_gone(pid, instance).map_err(after_termination)? {
-            return Ok(());
-        }
-        if deadline.is_expired() {
-            return Err(deadline
-                .timeout_error()
-                .with_details(serde_json::json!({
-                    "app": id,
-                    "pid": u32::from(pid),
-                    "force": force,
-                }))
-                .with_disposition(DeliverySemantics::delivered_unverified()));
-        }
-        deadline.ensure_remaining().map_err(after_termination)?;
-        let pause = deadline
-            .remaining_slice(EXIT_POLL)
-            .map_err(after_termination)?;
-        std::thread::sleep(pause.min(EXIT_POLL));
-    }
-}
-
 /// Wait-gated exit observation (A21-3): a signaled handle whose exit code
 /// reads, or a creation-time token that no longer matches a live pid.
 ///
@@ -282,7 +249,7 @@ fn wait_for_exit(
 /// the caller's own child handle routinely does. `process_state` gates the
 /// same way for the same reason.
 #[cfg(target_os = "windows")]
-fn process_observed_gone(pid: ProcessId, instance: &str) -> Result<bool, AdapterError> {
+pub(crate) fn process_observed_gone(pid: ProcessId, instance: &str) -> Result<bool, AdapterError> {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -380,7 +347,7 @@ fn before_termination(error: AdapterError) -> AdapterError {
     error.with_disposition(DeliverySemantics::not_delivered())
 }
 
-fn after_termination(error: AdapterError) -> AdapterError {
+pub(crate) fn after_termination(error: AdapterError) -> AdapterError {
     error.with_disposition(DeliverySemantics::delivered_unverified())
 }
 

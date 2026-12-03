@@ -358,3 +358,26 @@ fn a_skipped_native_sibling_does_not_unprove_the_refs_after_it() {
 #[cfg(test)]
 #[path = "ref_unread_value_tests.rs"]
 mod unread_value;
+
+#[test]
+fn hidden_twins_still_make_every_twin_a_refused_identity() {
+    for pattern in 0u8..8 {
+        let buttons: Vec<AccessibilityNode> = (0..3)
+            .map(|index| {
+                let mut button = named("button", "INSERT");
+                if pattern & (1 << index) != 0 {
+                    button.presentation.states = vec!["hidden".into()];
+                }
+                button
+            })
+            .collect();
+        let root = window(buttons);
+        let observed = observed_from(root.clone());
+        let unique: Vec<bool> = flags(root, &observed);
+        assert_eq!(
+            unique,
+            vec![false; unique.len()],
+            "hidden pattern {pattern:03b}: a ref to one of three identical buttons must be refused whichever are hidden, or a view switch could land the act on a twin"
+        );
+    }
+}

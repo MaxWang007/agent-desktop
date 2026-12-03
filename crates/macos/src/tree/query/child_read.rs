@@ -154,13 +154,17 @@ mod imp {
             }
         };
         complete &= elements.len() == requested;
-        let final_count = match stable_count(element, attribute, deadline, &mut status) {
-            Ok(final_count) => final_count,
-            Err(error) => {
-                telemetry::record(&mut status, attribute, "stable_count", error, Some(count));
-                complete = false;
-                count
+        let final_count = if super::super::child_read_plan::needs_recount(requested) {
+            match stable_count(element, attribute, deadline, &mut status) {
+                Ok(final_count) => final_count,
+                Err(error) => {
+                    telemetry::record(&mut status, attribute, "stable_count", error, Some(count));
+                    complete = false;
+                    count
+                }
             }
+        } else {
+            count
         };
         if count != final_count {
             status.count_changed = true;

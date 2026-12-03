@@ -2,6 +2,7 @@ use agent_desktop_core::{Deadline, ProcessIdentity};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
 
 use crate::system::x11::control::ControlRead;
+use crate::system::x11::control::allowed_actions::AllowedActions;
 use crate::system::x11::control_display::{atoms, longs, open, property, route};
 use crate::tree::Extents;
 
@@ -14,6 +15,7 @@ pub(crate) struct WindowFacts {
     pub(crate) hidden: bool,
     pub(crate) maximized_vertical: bool,
     pub(crate) maximized_horizontal: bool,
+    pub(crate) allowed: AllowedActions,
 }
 
 /// Whether `_NET_WM_STATE` carries the hidden, vertically maximized and
@@ -60,11 +62,27 @@ fn read_display(
             b"_NET_WM_STATE_HIDDEN",
             b"_NET_WM_STATE_MAXIMIZED_VERT",
             b"_NET_WM_STATE_MAXIMIZED_HORZ",
+            b"_NET_WM_ALLOWED_ACTIONS",
+            b"_NET_WM_ACTION_MAXIMIZE_HORZ",
+            b"_NET_WM_ACTION_MAXIMIZE_VERT",
+            b"_NET_WM_ACTION_RESIZE",
         ],
     ) else {
         return ControlRead::Unavailable;
     };
-    let [check, pid_atom, state, hidden, vertical, horizontal] = names.as_slice() else {
+    let [
+        check,
+        pid_atom,
+        state,
+        hidden,
+        vertical,
+        horizontal,
+        allowed,
+        action_horizontal,
+        action_vertical,
+        action_resize,
+    ] = names.as_slice()
+    else {
         return ControlRead::Unavailable;
     };
     let Some(manager) = property(&connection, root, *check, AtomEnum::WINDOW, 1) else {
@@ -84,6 +102,10 @@ fn read_display(
                 root,
                 window,
                 [*state, *hidden, *vertical, *horizontal],
+                (
+                    *allowed,
+                    [*action_horizontal, *action_vertical, *action_resize],
+                ),
             ))
         },
     )
@@ -95,20 +117,23 @@ fn read_current(
     root: u32,
     window: u32,
     names: [u32; 4],
+    (allowed_list, allowed_atoms): (u32, [u32; 3]),
 ) -> ControlRead<WindowFacts> {
     let [state, hidden, vertical, horizontal] = names;
     let pending = (
         connection.get_property(false, window, state, AtomEnum::ATOM, 0, STATE_LONGS),
         connection.translate_coordinates(window, root, 0, 0),
         connection.get_geometry(window),
+        connection.get_property(false, window, allowed_list, AtomEnum::ATOM, 0, STATE_LONGS),
     );
-    let (Ok(state_cookie), Ok(origin_cookie), Ok(size_cookie)) = pending else {
+    let (Ok(state_cookie), Ok(origin_cookie), Ok(size_cookie), Ok(allowed_cookie)) = pending else {
         return ControlRead::Unavailable;
     };
-    let (Ok(state_reply), Ok(origin), Ok(size)) = (
+    let (Ok(state_reply), Ok(origin), Ok(size), Ok(allowed_reply)) = (
         state_cookie.reply(),
         origin_cookie.reply(),
         size_cookie.reply(),
+        allowed_cookie.reply(),
     ) else {
         return ControlRead::Unavailable;
     };
@@ -130,6 +155,12 @@ fn read_current(
         hidden: is_hidden,
         maximized_vertical: is_vertical,
         maximized_horizontal: is_horizontal,
+        allowed: AllowedActions::decode(
+            allowed_reply.format,
+            &allowed_reply.value,
+            allowed_reply.bytes_after,
+            allowed_atoms,
+        ),
     })
 }
 

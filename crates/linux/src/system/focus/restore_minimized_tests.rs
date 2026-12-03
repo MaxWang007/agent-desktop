@@ -53,6 +53,7 @@ impl LiftWorld for World {
             hidden: seen < self.clear_after,
             maximized_vertical: false,
             maximized_horizontal: false,
+            allowed: Default::default(),
         })
     }
 

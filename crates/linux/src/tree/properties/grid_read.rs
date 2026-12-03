@@ -2,6 +2,7 @@ use agent_desktop_core::AdapterError;
 use zbus::Connection;
 use zbus::zvariant::OwnedValue;
 
+use super::cell_place::{CellPlace, is_table_cell, read_cell_place};
 use super::liveness::Liveness;
 use super::node_read::{call, deserialize, field};
 use crate::system::PROPERTIES_INTERFACE;
@@ -18,6 +19,7 @@ const TABLE_INTERFACE: &str = "org.a11y.atspi.Table";
 pub(crate) struct GridRead {
     pub(crate) slots: Option<ChildSlots>,
     pub(crate) size: Option<(u32, u32)>,
+    pub(crate) cell: Option<CellPlace>,
 }
 
 fn advertises(interfaces: &Field<Vec<String>>, name: &str) -> bool {
@@ -66,11 +68,13 @@ async fn read_size(
 }
 
 /// The table size of one node, read only when the node advertises the `Table`
-/// interface, so any other node costs no call.
+/// interface, and the place of one unnamed cell, read only when the node
+/// advertises `TableCell` and has no name, so any other node costs no call.
 pub(in crate::tree) async fn read_grid_facts(
     connection: &Connection,
     element: &AtspiElement,
     interfaces: &Field<Vec<String>>,
+    unnamed: bool,
     liveness: Liveness,
 ) -> Result<GridRead, AdapterError> {
     let size = if advertises(interfaces, TABLE_INTERFACE) {
@@ -78,5 +82,14 @@ pub(in crate::tree) async fn read_grid_facts(
     } else {
         None
     };
-    Ok(GridRead { slots: None, size })
+    let cell = if unnamed && is_table_cell(interfaces) {
+        read_cell_place(connection, element, liveness).await?
+    } else {
+        None
+    };
+    Ok(GridRead {
+        slots: None,
+        size,
+        cell,
+    })
 }

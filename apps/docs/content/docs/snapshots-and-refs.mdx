@@ -79,7 +79,7 @@ A node always carries `role` and, when they exist, `ref_id`, `name`, `value`, `d
 
 - `-i` (`--interactive-only`) drops leaves that have no ref. It keeps nodes that lead to refs and nodes marked with `children_count`. Static text has no ref, so a row's label is dropped: to see which row a repeated button belongs to, drill that row's container with `--root` and leave out `-i`.
 - `--compact` collapses a single-child wrapper that has no name, value, description, id, state, or action.
-- `--max-depth` limits depth. The default is 10 and the maximum is 50.
+- `--max-depth` limits depth. The default is 10 and the maximum is 128.
 
 ## Choose the window
 
@@ -199,7 +199,7 @@ An older snapshot stays on disk until it is pruned, and its refs keep resolving 
     <tr><th>Limit</th><th>Value</th><th>What happens</th></tr>
   </thead>
   <tbody>
-    <tr><td>Size of one ref map</td><td>1 MB (1,048,576 bytes)</td><td>The write fails with <code>INTERNAL</code>. Narrow the observation with <code>--skeleton</code>, <code>--max-depth</code>, <code>--root</code>, or a tighter <code>find</code>.</td></tr>
+    <tr><td>Size of one ref map</td><td>1 MB (1,048,576 bytes)</td><td>The write fails with <code>TREE_TOO_LARGE</code>, and <code>details</code> carries <code>serialized_bytes</code>, <code>limit_bytes</code>, <code>ref_count</code> and <code>observed_depth</code>. Narrow the observation with <code>--skeleton</code>, <code>--max-depth</code>, <code>--root</code>, or a tighter <code>find</code>.</td></tr>
     <tr><td>Saved snapshots per namespace</td><td>128</td><td>When a save pushes the count past 128, the oldest are removed until 96 remain. The snapshot just written is never removed.</td></tr>
   </tbody>
 </table>

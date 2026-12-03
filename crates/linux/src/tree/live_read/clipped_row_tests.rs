@@ -68,6 +68,7 @@ impl Sidebar {
                 client_id: 7,
                 shadow: (0, 0, 0, 0),
                 hidden: false,
+                scale: 1,
             }),
             ..Placement::default()
         };

@@ -294,7 +294,15 @@ fn a_timeout_with_no_window_and_no_dialog_names_the_resident_app() {
     let error = close(&world, &request()).expect_err("the app stays");
     assert_eq!(error.code, ErrorCode::Timeout);
     let suggestion = error.suggestion.expect("suggestion");
-    assert!(suggestion.contains("no open window"), "{suggestion}");
+    assert!(
+        suggestion.contains("every window of the app closed"),
+        "{suggestion}"
+    );
+    assert!(suggestion.contains("app-terminated"), "{suggestion}");
+    assert!(
+        suggestion.contains("Do not use --force yet"),
+        "{suggestion}"
+    );
     assert!(!suggestion.contains("prompt"), "{suggestion}");
 }
 

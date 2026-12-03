@@ -167,7 +167,7 @@ fn two_different_pids_through_one_adapter_each_get_their_own_activation_pass() {
 
     let first_error = finish_observation(
         ObservationRoot::Window(&first),
-        request,
+        request.clone(),
         &adapter,
         CompletedWalk {
             chromium_root: true,
@@ -281,4 +281,44 @@ fn walk_fault_error_never_folds_a_failures_message_text_into_the_aggregate() {
         .map(serde_json::Value::to_string)
         .unwrap_or_default();
     assert!(!serialized.contains(MARKER));
+}
+
+/// The retry core would start inside its own backoff ceiling cannot finish, so
+/// the walk that follows the settle is refused with the guidance error when
+/// the room left is under one backoff plus the walk.
+#[test]
+fn a_still_shell_walk_with_less_than_one_backoff_of_room_returns_the_guidance_error() {
+    let adapter = crate::adapter::WindowsAdapter::new();
+    let window = window_for(1, "gen-1");
+    adapter.note_renderer_activation_attempted(root_process_identity(ObservationRoot::Window(
+        &window,
+    )));
+    for (remaining_ms, rearms) in [(5_000, true), (2_000, true), (300, false), (50, false)] {
+        let request = request_with(Deadline::after(remaining_ms).unwrap(), false);
+        let error = finish_observation(
+            ObservationRoot::Window(&window),
+            request,
+            &adapter,
+            CompletedWalk {
+                chromium_root: true,
+                outcome: small_complete_outcome(),
+                walk_duration: Duration::ZERO,
+            },
+            |_| Ok(()),
+        )
+        .expect_err("a still-thin shell must not silently succeed");
+        assert_eq!(
+            error.requires_renderer_accessibility_activation(),
+            rearms,
+            "{remaining_ms} ms of deadline"
+        );
+        if !rearms {
+            assert!(
+                error
+                    .suggestion
+                    .as_deref()
+                    .is_some_and(|text| text.contains("--force-electron-a11y"))
+            );
+        }
+    }
 }

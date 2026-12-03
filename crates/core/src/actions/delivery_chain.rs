@@ -35,7 +35,7 @@ pub fn execute_chain(
             withheld.push(rung.label);
             continue;
         }
-        let outcome = (rung.run)()?;
+        let outcome = (rung.run)().map_err(|error| with_prior_rungs(error, &steps))?;
         steps.push(outcome.step(rung.label).with_mechanism(rung.mechanism));
         if outcome != DeliveryOutcome::NotDelivered {
             return Ok(steps);
@@ -45,6 +45,23 @@ pub fn execute_chain(
         return Err(mechanisms_denied(&withheld, policy));
     }
     Err(exhausted(&steps, suggestion))
+}
+
+/// An error stops the chain, so the rungs that already sent nothing are named
+/// on it; otherwise the last rung's error reads as the only mechanism tried.
+fn with_prior_rungs(error: AdapterError, steps: &[ActionStep]) -> AdapterError {
+    if steps.is_empty() {
+        return error;
+    }
+    let mut details = error.details.clone().unwrap_or_else(|| json!({}));
+    let Some(object) = details.as_object_mut() else {
+        return error;
+    };
+    object.insert(
+        "prior_rungs_not_delivered".into(),
+        steps.iter().map(ActionStep::label).collect(),
+    );
+    error.with_details(details)
 }
 
 fn permitted(rung: &ChainRung<'_>, policy: InteractionPolicy) -> bool {

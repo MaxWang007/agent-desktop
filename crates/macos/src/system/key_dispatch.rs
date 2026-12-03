@@ -49,7 +49,7 @@ fn press_for_app(
         return post_delivery_process_result(&process, step);
     }
 
-    crate::input::keyboard::keyboard_map::key_name_to_code(&combo.key)?;
+    crate::input::keyboard::keyboard_map::key_code(combo)?;
     if chord_needs_frontmost(combo, policy) {
         let frontmost = crate::system::focus::is_app_frontmost(pid, deadline)?;
         if let Some(refusal) = background_chord_refusal(combo, frontmost) {

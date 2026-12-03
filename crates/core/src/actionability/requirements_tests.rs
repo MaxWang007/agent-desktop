@@ -86,3 +86,16 @@ fn keyboard_and_focus_actions_skip_irrelevant_geometry_checks() {
         assert!(!requirements.receives_events);
     }
 }
+
+#[test]
+fn scroll_to_needs_no_stable_bounds_because_it_moves_the_element() {
+    let requirements = ActionabilityRequirements::for_action(&Action::ScrollTo);
+    assert!(!requirements.stable);
+    for delivery in [
+        PointerDelivery::Semantic,
+        PointerDelivery::Physical,
+        PointerDelivery::NotApplicable,
+    ] {
+        assert!(!requirements.requires_stability(delivery));
+    }
+}

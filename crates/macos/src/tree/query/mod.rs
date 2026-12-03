@@ -49,7 +49,7 @@ pub(crate) fn observe_tree(
     root: ObservationRoot<'_>,
     request: &ObservationRequest,
 ) -> Result<ObservedTree, AdapterError> {
-    let request = (*request).validate()?;
+    let request = request.clone().validate()?;
     let deadline = request.deadline;
     let process_owner_surface = matches!(
         request.surface,
@@ -87,7 +87,7 @@ fn observe_tree_once(
     deadline: Deadline,
 ) -> Result<ObservedTree, AdapterError> {
     let resolved = resolve_root(root, request, deadline)?;
-    let (tree, renderer_ready, stats) =
+    let (tree, renderer_ready, native_content, stats) =
         traversal::LocatorTraversal::new(request, resolved.context, deadline)
             .build(resolved.element, resolved.source)?;
     tracing::debug!(?stats, "tree: native observation completed");
@@ -97,8 +97,11 @@ fn observe_tree_once(
             if crate::tree::renderer_probe::activation_required(
                 resolved.pid,
                 instance,
-                renderer_ready,
-                tree.is_complete() && looked_deep_enough,
+                crate::tree::renderer_evidence::RendererEvidence {
+                    web_surface: renderer_ready,
+                    absence_proven: tree.is_complete() && looked_deep_enough,
+                    native_content,
+                },
                 deadline,
             )? {
                 return Err(renderer_activation_required(resolved.pid, stats));
@@ -251,9 +254,7 @@ fn resolve_window_surface(
             crate::tree::properties::element::element_for_pid(pid)
         }
         SnapshotSurface::Window => {
-            crate::system::window::window_resolve::window_element_for_info_with_deadline(
-                window, deadline,
-            )?
+            crate::system::window::window_resolve::observation_window_element(window, deadline)?
         }
         SnapshotSurface::Focused => crate::tree::surfaces::focused_surface_for_pid(pid, deadline)?
             .ok_or_else(|| AdapterError::element_not_found("No focused surface found"))?,

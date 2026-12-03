@@ -42,10 +42,10 @@ gh attestation verify <downloaded-archive> --repo vercel-labs/agent-desktop
 
 ## Blocked install scripts
 
-The package's `postinstall` script replaces the Node launcher with a link to the native binary. If your package manager blocks install scripts, the Node launcher runs instead. It works, but every call starts Node first, which adds more than 100 ms. The launcher prints a one-time notice to stderr with the fix. Allow the script and reinstall:
+The package's `postinstall` script replaces the Node launcher with a link to the native binary. If your package manager blocks install scripts, the Node launcher runs instead. It works, but every call starts Node first, which adds more than 100 ms. The launcher prints a one-time notice to stderr with the fix. Allow the install script for `agent-desktop` in your package manager, then rebuild the package:
 
 ```bash
-npm install -g agent-desktop --allow-scripts=agent-desktop
+npm rebuild -g agent-desktop
 ```
 
 ## Homebrew

@@ -103,7 +103,7 @@ mod imp {
         guard()?;
         let pattern_ok =
             read_one(element, TreeProperty::ExpandCollapseAvailable).flag() == Some(true);
-        let current = read_expand_state(element);
+        let current = expand_state(element);
         if current.is_some_and(|state| state.is_target(want_expanded)) {
             return Ok(vec![DeliveryOutcome::Satisfied.step(ALREADY_LABEL)]);
         }
@@ -154,12 +154,12 @@ mod imp {
             return Ok(DeliveryOutcome::NotDelivered);
         }
         let verified = poll_until(deadline, VERIFY_TIMEOUT, || {
-            read_expand_state(element).is_some_and(|state| state.is_target(want_expanded))
+            expand_state(element).is_some_and(|state| state.is_target(want_expanded))
         });
         Ok(DeliveryOutcome::from_delivery(true, verified))
     }
 
-    fn read_expand_state(element: &UIAElement) -> Option<ExpandKind> {
+    pub(crate) fn expand_state(element: &UIAElement) -> Option<ExpandKind> {
         if read_one(element, TreeProperty::ExpandCollapseAvailable).flag() != Some(true) {
             return None;
         }
@@ -217,6 +217,6 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) use imp::collapse_with_guard;
 pub(crate) use imp::disclosure_steps;
+#[cfg(target_os = "windows")]
+pub(crate) use imp::{collapse_with_guard, expand_state};

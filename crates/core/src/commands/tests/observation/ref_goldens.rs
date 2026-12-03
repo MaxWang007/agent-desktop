@@ -20,6 +20,7 @@ fn get_every_property(stub: &Stub, name: &str) -> Value {
         ("states", GetProperty::States),
     ] {
         let args = GetArgs {
+            timeout_ms: None,
             ref_id: ref_id.clone(),
             property,
         };
@@ -82,6 +83,7 @@ fn is_reports_every_predicate_with_its_applicability() {
         ("selected", IsProperty::Selected),
     ] {
         let args = IsArgs {
+            timeout_ms: None,
             ref_id: ref_id.clone(),
             property,
         };

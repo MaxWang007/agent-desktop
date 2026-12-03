@@ -16,6 +16,30 @@ fn pair() -> (Connection, Connection) {
 }
 
 #[test]
+fn the_slot_state_tells_never_opened_from_live_and_lost() {
+    let slot = Mutex::new(None);
+    assert!(matches!(state(&slot), SlotState::NeverOpened));
+    let (connection, _server) = pair();
+    slot.lock().unwrap().replace(CachedConnection {
+        environment: environment(),
+        connection: Some(connection.clone()),
+    });
+    assert!(matches!(
+        state(&slot),
+        SlotState::Live(live) if live.server_guid() == connection.server_guid()
+    ));
+    forget(&slot, &connection);
+    assert!(matches!(state(&slot), SlotState::Lost));
+    let (fresh, _fresh_server) = pair();
+    slot.lock().unwrap().as_mut().unwrap().connection = Some(fresh.clone());
+    assert!(matches!(state(&slot), SlotState::Live(_)));
+    zbus::block_on(fresh.close()).unwrap();
+    assert!(matches!(state(&slot), SlotState::Lost));
+    slot.lock().unwrap().as_mut().unwrap().environment = vec![Some("another-session".into())];
+    assert!(matches!(state(&slot), SlotState::NeverOpened));
+}
+
+#[test]
 fn a_session_change_or_closed_transport_reopens_without_caching_failures() {
     let deadline = || Deadline::after(5_000).unwrap();
     let (old, _old_server) = pair();

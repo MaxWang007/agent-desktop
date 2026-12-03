@@ -265,17 +265,29 @@ fn semantic_geometry_exception_preserves_live_state_gates() {
 
 #[test]
 fn semantic_geometry_exception_requires_live_support_and_editability() {
-    let (target, mut adapter) = target("button", &[capability::TYPE_TEXT]);
+    let (button, adapter) = target("button", &[capability::TYPE_TEXT]);
     let err = evaluate(
-        &target,
+        &button,
         &adapter,
-        ActionRequest::headless(Action::TypeText("x".into())),
+        ActionRequest::headless(Action::SetValue("x".into())),
     )
     .unwrap_err();
     assert!(err.message.contains("editable"));
+
+    let (group, adapter) = target("group", &[capability::TYPE_TEXT]);
+    let report = evaluate(
+        &group,
+        &adapter,
+        ActionRequest::headless(Action::TypeText("x".into())),
+    )
+    .expect("a control that advertises TypeText takes type without pointer geometry");
+    assert!(report.actionable);
+    assert_eq!(report.pointer_delivery, PointerDelivery::NotApplicable);
+
+    let (unadvertised, mut adapter) = target("button", &[capability::TYPE_TEXT]);
     adapter.0.available_actions.clear();
     for action in [Action::Click, Action::TypeText("x".into())] {
-        let err = evaluate(&target, &adapter, ActionRequest::headless(action)).unwrap_err();
+        let err = evaluate(&unadvertised, &adapter, ActionRequest::headless(action)).unwrap_err();
         assert!(err.message.contains("supported_action"));
         assert_eq!(err.disposition, crate::DeliverySemantics::not_delivered());
     }
@@ -320,3 +332,6 @@ fn in_window_zero_geometry_still_requires_bounds_headless() {
         error.message
     );
 }
+
+#[path = "actionability_token_tests.rs"]
+mod token_tests;

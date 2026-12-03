@@ -19,6 +19,11 @@ pub(crate) fn ref_entry_from_node(
     let bounds = window_bounds
         .or(node.presentation.bounds)
         .filter(|bounds| bounds.validate().is_ok());
+    let native_id = node
+        .identity
+        .native_id
+        .clone()
+        .filter(|id| !id.value.trim().is_empty() && !node.identity.native_id_is_positional);
     RefEntry {
         process: crate::RefProcess {
             pid: source.pid,
@@ -30,15 +35,11 @@ pub(crate) fn ref_entry_from_node(
             name: crate::refs::ref_identity::recorded_name(
                 meaningful_string(node.identity.name.clone()),
                 node.identity.name_is_borrowed,
-                node.identity.native_id.as_ref(),
+                native_id.as_ref(),
             ),
             value: meaningful_string(node.identity.value.clone()),
             description: meaningful_string(node.identity.description.clone()),
-            native_id: node
-                .identity
-                .native_id
-                .clone()
-                .filter(|id| !id.value.trim().is_empty()),
+            native_id,
             proof: crate::IdentityProof::Unproven,
         },
         geometry: crate::RefGeometry {
@@ -344,6 +345,7 @@ fn allocate_refs_at_path(
         node.presentation.bounds = None;
     }
 
+    crate::refs::ref_identity::ref_positional_id::mark_positional_native_ids(&mut node.children);
     let mut children = Vec::new();
     for (idx, child) in node.children.into_iter().enumerate() {
         let collapsible = config.options.compact && is_collapsible(&child);

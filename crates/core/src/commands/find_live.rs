@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const LOCATOR_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_RAW_DEPTH: u8 = 50;
+const MAX_RAW_DEPTH: u8 = crate::locator::live_locator::ObservationRequest::MAX_RAW_DEPTH;
 
 /// The traversal budget: the caller's if they set one, the shipped default
 /// otherwise. Named rather than inlined so a test exercises the same
@@ -97,7 +97,7 @@ fn rooted_resolution(
 ) -> Result<LocatorResolution, AppError> {
     let (_, local_root_ref) = crate::refs::ref_token::resolve_ref_target(root_ref)?;
     let entry = crate::commands::helpers::load_ref_entry(root_ref, context)?;
-    crate::locator::live_locator::resolve_query_from(adapter, query, request, |deadline| {
+    crate::locator::live_locator::resolve_query_from(adapter, query, request, |deadline, _| {
         let read = read_saved_root(
             adapter,
             &entry,
@@ -135,13 +135,14 @@ fn resolve_request(args: &FindArgs, deadline: crate::Deadline) -> LocatorResolve
     } else if let Some(index) = args.selection.nth {
         LocatorSelection::Nth(u32::try_from(index).unwrap_or(u32::MAX))
     } else {
-        LocatorSelection::All {
-            limit: args
-                .selection
-                .limit
-                .map_or(Some(DEFAULT_LIMIT as u32), |limit| {
-                    (limit != 0).then(|| u32::try_from(limit).unwrap_or(u32::MAX))
-                }),
+        match args.selection.limit {
+            Some(limit) if limit > 0 => {
+                LocatorSelection::Limit(u32::try_from(limit).unwrap_or(u32::MAX))
+            }
+            Some(_) => LocatorSelection::All { limit: None },
+            None => LocatorSelection::All {
+                limit: Some(DEFAULT_LIMIT as u32),
+            },
         }
     };
     LocatorResolveRequest {

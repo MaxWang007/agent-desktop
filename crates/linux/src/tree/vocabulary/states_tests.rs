@@ -8,11 +8,12 @@ use crate::tree::vocabulary::role_numbers::{
     RADIO_MENU_ITEM, TOGGLE_BUTTON,
 };
 use crate::tree::vocabulary::state_bits::{
-    CHECKED, ENABLED, FOCUSED, INDETERMINATE, INVALID_ENTRY, PRESSED, READ_ONLY, REQUIRED,
-    SENSITIVE, SHOWING, StateBits,
+    CHECKABLE, CHECKED, ENABLED, FOCUSED, INDETERMINATE, INVALID_ENTRY, PRESSED, READ_ONLY,
+    REQUIRED, SENSITIVE, SHOWING, StateBits,
 };
 
 const GROUP: u32 = 39;
+const TABLE_CELL: u32 = 66;
 
 fn tokens(role: u32, bits: &[u32]) -> Vec<String> {
     match resolve_states(&Field::Present(role), &Field::Present(words(bits))) {
@@ -71,7 +72,15 @@ fn state_mapping_boundaries() {
     assert!(has(GROUP, &[SENSITIVE, INVALID_ENTRY], state::INVALID));
     assert!(tokens(GROUP, &[SENSITIVE, 0]).is_empty());
     assert!(has(CHECK_BOX, &[SENSITIVE, CHECKED], state::CHECKED));
-    assert!(!has(PUSH_BUTTON, &[SENSITIVE, CHECKED], state::CHECKED));
+    assert!(has(TABLE_CELL, &[SENSITIVE, CHECKED], state::CHECKED));
+    assert!(has(
+        TABLE_CELL,
+        &[SENSITIVE, CHECKABLE, INDETERMINATE],
+        state::INDETERMINATE
+    ));
+    assert!(tokens(TABLE_CELL, &[SENSITIVE, CHECKABLE]).is_empty());
+    assert!(tokens(TABLE_CELL, &[SENSITIVE]).is_empty());
+    assert!(!has(TABLE_CELL, &[SENSITIVE, PRESSED], state::CHECKED));
     assert!(!has(CHECK_BOX, &[SENSITIVE, PRESSED], state::CHECKED));
     for role in [
         RADIO_BUTTON,

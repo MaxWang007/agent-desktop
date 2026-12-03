@@ -21,13 +21,14 @@ use crate::system::focus::focus_window::FocusWorld;
 use crate::system::focus::focus_world::LiveWorld as FrameWorld;
 use crate::system::focus::restore_minimized::{Lifted, lift};
 use crate::system::process::process_lookup::Lookup;
+use crate::system::x11::control::allowed_actions::AllowedActions;
 use crate::system::x11::control::control_error::ControlError;
 use crate::system::x11::control::control_send::{WindowWrite, write_window};
 use crate::system::x11::control::window_facts::{WindowFacts, read_facts};
 use crate::system::x11::control::{ControlRead, xwayland_clients};
 use crate::system::x11::stacking::stacking_source::StackingSource;
 use crate::system::x11::twin_tie::Twins;
-use crate::system::x11::{DisplayReader, X11Client, X11State};
+use crate::system::x11::{DisplayReader, FrameFacts, X11Client, X11State};
 use crate::system::{
     SharedBus, list_displays,
     process::{proc_stat, process_facts},
@@ -46,6 +47,9 @@ trait OpWorld: ClientWorld {
     /// The client the window manager reports active.
     fn active_client(&self) -> Option<u32>;
     fn facts(&self, client: u32) -> ControlRead<WindowFacts>;
+    /// What the window manager lists as allowed for the window, unknown when
+    /// it lists nothing or cannot be read.
+    fn allowed(&self, client: u32) -> AllowedActions;
     fn write(&self, client: u32, write: &WindowWrite) -> Result<(), ControlError>;
     fn lift(&self, client: u32) -> Result<Lifted, AdapterError>;
     /// Whether GNOME Shell reports its Activities Overview open; read once,
@@ -70,6 +74,10 @@ impl ClientWorld for Live<'_> {
 
     fn twins(&self, win: &WindowInfo) -> Option<Twins> {
         self.frame.twins(win)
+    }
+
+    fn frame_facts(&self, win: &WindowInfo) -> Option<FrameFacts> {
+        self.frame.frame_facts(win)
     }
 }
 
@@ -104,6 +112,13 @@ impl OpWorld for Live<'_> {
 
     fn facts(&self, client: u32) -> ControlRead<WindowFacts> {
         read_facts(client, &self.owner, self.deadline)
+    }
+
+    fn allowed(&self, client: u32) -> AllowedActions {
+        read_facts(client, &self.owner, self.deadline)
+            .ready()
+            .map(|facts| facts.allowed)
+            .unwrap_or_default()
     }
 
     fn write(&self, client: u32, write: &WindowWrite) -> Result<(), ControlError> {
@@ -276,6 +291,9 @@ fn dispatch(
             .timeout_error()
             .with_disposition(DeliverySemantics::not_delivered()));
     }
+    if matches!(op, WindowOp::Maximize | WindowOp::Resize { .. }) {
+        capability::ensure_window_capability(world.allowed(client), op)?;
+    }
     let done = match write {
         Some(write) => apply(world, win, client, &to_client(write, shadow), deadline),
         None => restoring::restore(world, win, client, policy, deadline),
@@ -341,6 +359,8 @@ pub(crate) fn window_op(
     )
 }
 
+#[path = "window_op_capability.rs"]
+mod capability;
 #[path = "window_op_hold.rs"]
 mod hold;
 #[path = "window_op_owner.rs"]

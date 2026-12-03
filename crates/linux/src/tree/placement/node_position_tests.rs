@@ -53,6 +53,7 @@ fn moved_to(x: i32, y: i32) -> Option<FramePlace> {
     Some(FramePlace {
         origin: (x, y),
         drawn: None,
+        scale: 1,
     })
 }
 
@@ -65,6 +66,7 @@ fn drawn_at(x: i32, y: i32, width: i32, height: i32) -> Option<FramePlace> {
             width,
             height,
         }),
+        scale: 1,
     })
 }
 
@@ -348,5 +350,46 @@ fn only_sentinel_positions_are_not_placed() {
             height,
         });
         assert_eq!(!placed_elements(&mut root).is_empty(), expected);
+    }
+}
+
+#[test]
+fn a_scaled_frame_places_a_logical_window_rectangle_at_its_physical_pixels() {
+    let screen = Extents {
+        x: 16,
+        y: 16,
+        width: 75,
+        height: 44,
+    };
+    let logical = Extents {
+        x: 16,
+        y: 16,
+        width: 75,
+        height: 44,
+    };
+    for (scale, expected) in [(1, (136, 80, 75, 44)), (2, (152, 96, 150, 88))] {
+        let place = Some(FramePlace {
+            origin: (120, 64),
+            drawn: None,
+            scale,
+        });
+        let mut read = read_of(1, "button", &[]);
+        read.node.extents = Field::Present(screen);
+        place_read_bounds(&mut read, &gtk4(), place, Some(logical));
+        assert_eq!(
+            read.node.extents,
+            Field::Present(Extents {
+                x: expected.0,
+                y: expected.1,
+                width: expected.2,
+                height: expected.3,
+            }),
+            "scale {scale}"
+        );
+        assert_eq!(
+            read.evidence_bounds,
+            Some((logical, BoundsSpace::Window)),
+            "the window evidence stays in window coordinates at scale {scale}"
+        );
     }
 }

@@ -38,7 +38,7 @@ pub(crate) fn click_rungs<'a>(
             element,
             deadline,
         ),
-        action("AXOpen", element, deadline),
+        open_unless_chosen_by_container(element, deadline),
         custom(
             "activate_descendant",
             activate_descendant::activate_descendant,
@@ -150,7 +150,7 @@ pub(crate) fn semantic_click_rungs<'a>(
     let deadline = ctx.deadline;
     vec![
         action("AXPress", element, deadline),
-        action("AXOpen", element, deadline),
+        open_unless_chosen_by_container(element, deadline),
         custom(
             "activate_descendant",
             activate_descendant::activate_descendant,
@@ -243,6 +243,31 @@ fn action<'a>(label: &'static str, element: &'a AXElement, deadline: Deadline) -
     semantic(label, move || {
         prepare(element, deadline)?;
         ax_helpers::perform_observed_action(element, label, deadline)
+    })
+}
+
+/// `AXOpen` is the open meaning of a double click, so a click never sends it
+/// to a member of a selectable collection: a click chooses the member and the
+/// selection rung that follows does it. Only an element that is not such a
+/// member, a button or a link that advertises open, may receive it.
+pub(crate) fn click_may_dispatch_open(member_of_selectable_collection: bool) -> bool {
+    !member_of_selectable_collection
+}
+
+fn open_unless_chosen_by_container<'a>(
+    element: &'a AXElement,
+    deadline: Deadline,
+) -> ChainRung<'a> {
+    semantic("AXOpen", move || {
+        if !click_may_dispatch_open(
+            crate::tree::properties::selectable_member::element_is_selectable_member(
+                element, deadline,
+            ),
+        ) {
+            return Ok(DeliveryOutcome::NotDelivered);
+        }
+        prepare(element, deadline)?;
+        ax_helpers::perform_observed_action(element, "AXOpen", deadline)
     })
 }
 

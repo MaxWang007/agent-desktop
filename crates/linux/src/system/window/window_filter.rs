@@ -7,13 +7,19 @@ use crate::tree::vocabulary::state_bits::{ACTIVE, ICONIFIED, MODAL, SHOWING, Sta
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
+/// Whether the window listing classifies frames by the native windows of an
+/// X11 display. A display that is an Xwayland shows only the X clients of a
+/// Wayland desktop, so the frames of its native Wayland applications and of
+/// the compositor have no native window to prove; they are classified as on a
+/// Wayland session. `is_xwayland` is read only for an X11 display.
 fn reads_x11(
     server: crate::system::display::display_server::DisplayServer,
+    is_xwayland: impl FnOnce() -> bool,
 ) -> Result<bool, agent_desktop_core::AdapterError> {
     use crate::system::display::display_server::DisplayServer;
     match server {
         DisplayServer::Wayland => Ok(false),
-        DisplayServer::X11(_) => Ok(true),
+        DisplayServer::X11(_) => Ok(!is_xwayland()),
         DisplayServer::Unavailable(why) => Err(crate::system::display::unreachable(why)
             .with_disposition(agent_desktop_core::DeliverySemantics::not_delivered())),
     }
@@ -115,7 +121,9 @@ pub(in crate::system) fn without_helpers(
     if windows.iter().all(|window| window.unshown) {
         return Ok(windows);
     }
-    if !reads_x11(session_server())? {
+    if !reads_x11(session_server(), || {
+        crate::system::x11::control::is_xwayland(deadline)
+    })? {
         let owner = DisplayOwner::read(deadline);
         return without_owner_frames(
             windows,

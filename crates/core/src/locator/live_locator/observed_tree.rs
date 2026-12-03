@@ -40,6 +40,7 @@ impl ObservedTree {
             .roots
             .iter()
             .all(|root| tree.nodes[*root as usize].completeness.subtree_complete);
+        tree.mark_positional_native_ids();
         Ok(tree)
     }
 
@@ -176,6 +177,7 @@ impl ObservedTree {
             completeness,
             children_count,
             ref_id: None,
+            native_id_is_positional: false,
         });
         self.logical_depths.push(logical_depth);
         let child_logical_depth = logical_depth.saturating_add(u8::from(!wrapper));
@@ -280,6 +282,7 @@ impl ObservedTree {
                 description: node.evidence.description.meaningful_string(),
                 native_id: node.evidence.identifiers.preferred_identifier().cloned(),
                 name_is_borrowed: node.evidence.identifiers.name_is_borrowed(),
+                native_id_is_positional: node.native_id_is_positional,
             },
             presentation: crate::NodePresentation {
                 hint: None,

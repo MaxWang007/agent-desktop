@@ -6,15 +6,16 @@
 //! needed.
 
 use super::imp::read_live_element_core;
-use super::{ElementProperties, stale_reader_error};
+use super::{ElementProperties, live_value, stale_reader_error};
 use crate::system::runtime::hresult::UIA_E_ELEMENTNOTAVAILABLE;
 use crate::system::test_support::apartment::ensure_test_apartment;
 use crate::system::test_support::test_time::deadline;
 use crate::tree::automation::{UiaFailure, automation_client, uia_error, uia_failure_error};
+use crate::tree::document_text::settle_document_text;
 use crate::tree::element::UIAElement;
 use crate::tree::name_evidence::LabelOutcome;
 use crate::tree::properties::property_ids::TreeProperty;
-use crate::tree::properties::{read_live, read_live_bounded};
+use crate::tree::properties::{PropertyOutcome, PropertyValue, read_live, read_live_bounded};
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 use std::cell::Cell;
 use std::time::Duration;
@@ -228,4 +229,57 @@ fn a_minimized_owner_stamps_the_subtree_offscreen_and_a_restored_owner_does_not(
         restored.properties.get(TreeProperty::IsOffscreen).flag(),
         raw.get(TreeProperty::IsOffscreen).flag()
     );
+}
+
+/// One `TextPattern`-only control whose document cannot be read, read both
+/// ways. The value-free read never asks for the document, so the element is
+/// complete and the actionability preflight built on it lets a click, type or
+/// focus proceed; the value read settles the value unread and the gate refuses
+/// it, which is the evidence `get` reports instead of a null value. Both runs
+/// share one property set, so the document settle alone makes the difference.
+#[test]
+fn an_unreadable_document_refuses_the_value_read_and_not_the_value_free_element_read() {
+    let element = desktop_root();
+    let text_pattern_control = |element: &UIAElement| {
+        let (mut properties, errors) = read_live_bounded(element, deadline(10_000));
+        properties.set(TreeProperty::Value, PropertyOutcome::Absent);
+        properties.set(
+            TreeProperty::ValueAvailable,
+            PropertyOutcome::Known(PropertyValue::Flag(false)),
+        );
+        properties.set(
+            TreeProperty::TextAvailable,
+            PropertyOutcome::Known(PropertyValue::Flag(true)),
+        );
+        (properties, errors)
+    };
+
+    let value_free = read_live_element_core(
+        &element,
+        deadline(10_000),
+        false,
+        alive,
+        text_pattern_control,
+        unlabelled,
+    )
+    .expect("a read that never asks for the document does not need it");
+    assert_eq!(live_value(&value_free), None);
+
+    let value_read = |element: &UIAElement| {
+        let (mut properties, errors) = text_pattern_control(element);
+        settle_document_text(&mut properties, None);
+        (properties, errors)
+    };
+    let error = read_live_element_core(
+        &element,
+        deadline(10_000),
+        false,
+        alive,
+        value_read,
+        unlabelled,
+    )
+    .err()
+    .expect("a value read whose document failed is not complete evidence");
+    assert_eq!(error.code, ErrorCode::AppUnresponsive);
+    assert!(error.is_explicitly_retryable());
 }

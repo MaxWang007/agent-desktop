@@ -146,16 +146,14 @@ mod imp {
             }
 
             Action::Select(value) => {
-                let verified = crate::actions::extras::select_value(
-                    el,
-                    value.as_str(),
-                    request.policy,
-                    deadline,
-                )?;
                 steps.push(
-                    ActionStep::succeeded("Select")
-                        .with_mechanism(StepMechanism::SemanticApi)
-                        .with_verified(verified),
+                    crate::actions::extras::select_value(
+                        el,
+                        value.as_str(),
+                        request.policy,
+                        deadline,
+                    )?
+                    .step("Select"),
                 );
             }
 

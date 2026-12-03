@@ -67,6 +67,7 @@ fn snapshot_pinned_missing_ref_matches_get_recovery() {
 
     let get_error = crate::commands::get::execute(
         crate::commands::get::GetArgs {
+            timeout_ms: None,
             ref_id: format!("@{}:e2", snapshot_id),
             property: crate::commands::get::GetProperty::Value,
         },

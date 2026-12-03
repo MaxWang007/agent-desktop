@@ -160,24 +160,33 @@ fn find_surface<S: TransientSurface>(
     }
     let identity = surfaces.verify_process(process).map_err(not_delivered)?;
     let Some(window) = window else {
-        return Ok(surfaces
-            .in_process(identity)
+        return Ok(unread_below_limit(surfaces.in_process(identity))
             .map_err(not_delivered)?
             .map(|surface| (identity, surface)));
     };
-    if let Some(surface) = surfaces
-        .in_window(identity, window)
-        .map_err(not_delivered)?
+    if let Some(surface) =
+        unread_below_limit(surfaces.in_window(identity, window)).map_err(not_delivered)?
     {
         return Ok(Some((identity, surface)));
     }
     surfaces
         .require_generation(identity)
         .map_err(not_delivered)?;
-    Ok(surfaces
-        .in_process(identity)
+    Ok(unread_below_limit(surfaces.in_process(identity))
         .map_err(not_delivered)?
         .map(|surface| (identity, surface)))
+}
+
+/// A search that stopped at its node limit found no surface among the elements
+/// it read. The close then reports that nothing was closed, and the key route's
+/// own refusal stands, instead of the limit failing a key that was never sent.
+fn unread_below_limit<S>(
+    searched: Result<Option<S>, AdapterError>,
+) -> Result<Option<S>, AdapterError> {
+    match searched {
+        Err(error) if crate::tree::app_menu::is_surface_search_limit(&error) => Ok(None),
+        other => other,
+    }
 }
 
 /// A named window is evidence about one process instance: a window from a

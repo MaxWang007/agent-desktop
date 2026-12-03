@@ -52,6 +52,25 @@ struct TargetedWindowAdapter {
 }
 
 impl ObservationOps for TargetedWindowAdapter {
+    fn query_app_inventory(
+        &self,
+        query: crate::AppInventoryQuery<'_>,
+        _deadline: crate::Deadline,
+    ) -> Result<crate::AppInventory, AdapterError> {
+        let instance = |pid: u32, label: &str| crate::AppInfo {
+            aliases: Vec::new(),
+            name: "Fixture".into(),
+            pid: crate::ProcessId::new(pid),
+            bundle_id: None,
+            process_instance: Some(label.into()),
+            presentation: None,
+        };
+        Ok(query.answer(vec![
+            instance(42, "test-instance"),
+            instance(43, "other-instance"),
+        ]))
+    }
+
     fn list_windows(
         &self,
         _filter: &crate::adapter::WindowFilter,

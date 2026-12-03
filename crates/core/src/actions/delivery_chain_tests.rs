@@ -254,3 +254,40 @@ fn a_refusal_annotated_by_an_outer_layer_keeps_its_mechanisms() {
     assert_eq!(details["mechanisms"], json!(["ValuePattern.SetValue"]));
     assert_eq!(details["value_chars"], json!(3));
 }
+
+#[test]
+fn a_failing_rung_names_the_earlier_rungs_that_sent_nothing() {
+    let failure = AdapterError::new(ErrorCode::ActionFailed, "third failed")
+        .with_details(json!({ "ax_error": -25205 }));
+    let (result, _) = run(
+        &[
+            Ok(DeliveryOutcome::NotDelivered),
+            Ok(DeliveryOutcome::NotDelivered),
+            Err(failure),
+        ],
+        &[SEMANTIC, SEMANTIC, SEMANTIC],
+        InteractionPolicy::headless(),
+    );
+
+    let error = result.unwrap_err();
+    let details = error.details.expect("details");
+    assert_eq!(details["ax_error"], -25205);
+    assert_eq!(
+        details["prior_rungs_not_delivered"],
+        json!(["first", "second"])
+    );
+}
+
+#[test]
+fn the_first_rung_failing_adds_no_prior_rungs() {
+    let (result, _) = run(
+        &[Err(AdapterError::new(
+            ErrorCode::ActionFailed,
+            "first failed",
+        ))],
+        &[SEMANTIC],
+        InteractionPolicy::headless(),
+    );
+
+    assert!(result.unwrap_err().details.is_none());
+}

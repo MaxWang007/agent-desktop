@@ -64,6 +64,30 @@ pub(crate) fn get(
     Ok(connection)
 }
 
+/// What the slot holds for the current environment. `Lost` is a connection this
+/// process established and no longer has; unlike `NeverOpened` it means the bus
+/// must not be activated again.
+pub(crate) enum SlotState {
+    NeverOpened,
+    Live(Connection),
+    Lost,
+}
+
+/// The slot's state for the current environment, read without opening a
+/// connection. An environment change makes the slot `NeverOpened`, exactly as
+/// `get` discards it.
+pub(crate) fn state(slot: &Mutex<Option<CachedConnection>>) -> SlotState {
+    let scope = environment();
+    let held = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    match held.as_ref() {
+        Some(cached) if cached.environment == scope => match cached.connection.as_ref() {
+            Some(connection) if !connection.is_closed() => SlotState::Live(connection.clone()),
+            _ => SlotState::Lost,
+        },
+        _ => SlotState::NeverOpened,
+    }
+}
+
 pub(crate) fn forget(slot: &Mutex<Option<CachedConnection>>, connection: &Connection) {
     let mut held = slot.lock().unwrap_or_else(PoisonError::into_inner);
     if held

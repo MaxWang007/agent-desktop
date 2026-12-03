@@ -2,7 +2,8 @@ use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 
 use serde_json::json;
 
-use super::light::{Detail, Light, Nodes, same_object};
+use super::light::{Light, Nodes, same_object};
+use super::reach::Reach;
 use crate::tree::AtspiElement;
 
 const MAX_NODES: usize = 8_000;
@@ -54,8 +55,39 @@ pub(crate) fn walk<N: Nodes>(
     nodes: &N,
     root: &AtspiElement,
     deadline: Deadline,
-    detail: Detail,
     prune: &dyn Fn(&Light) -> bool,
+) -> Result<Walk, AdapterError> {
+    walk_by(nodes, root, deadline, &|light| {
+        if prune(light) {
+            Reach::Skip
+        } else {
+            Reach::Enter
+        }
+    })
+}
+
+/// Reads every node in full and enters only the showing ones. A node that
+/// is not showing is listed as a leaf, so a row still shows the roles of the
+/// children it holds while the subtrees below a hidden node are never read.
+pub(crate) fn walk_showing<N: Nodes>(
+    nodes: &N,
+    root: &AtspiElement,
+    deadline: Deadline,
+) -> Result<Walk, AdapterError> {
+    walk_by(nodes, root, deadline, &|light| {
+        if light.showing {
+            Reach::Enter
+        } else {
+            Reach::Leaf
+        }
+    })
+}
+
+fn walk_by<N: Nodes>(
+    nodes: &N,
+    root: &AtspiElement,
+    deadline: Deadline,
+    reach: &dyn Fn(&Light) -> Reach,
 ) -> Result<Walk, AdapterError> {
     let mut arena: Vec<Visit> = Vec::new();
     let mut complete = true;
@@ -68,7 +100,7 @@ pub(crate) fn walk<N: Nodes>(
             .iter()
             .map(|(element, _)| element.clone())
             .collect();
-        let reads = nodes.read_level(&elements, detail);
+        let reads = nodes.read_level(&elements);
         let mut next = Vec::new();
         for ((_, parent), read) in frontier.drain(..).zip(reads) {
             let light = match read {
@@ -82,16 +114,19 @@ pub(crate) fn walk<N: Nodes>(
                 }
                 Err(error) => return Err(error),
             };
-            if prune(&light) {
+            let reach = reach(&light);
+            if reach == Reach::Skip {
                 continue;
             }
             let index = arena.len();
-            next.extend(
-                light
-                    .children
-                    .iter()
-                    .map(|child| (child.clone(), Some(index))),
-            );
+            if reach == Reach::Enter {
+                next.extend(
+                    light
+                        .children
+                        .iter()
+                        .map(|child| (child.clone(), Some(index))),
+                );
+            }
             if let Some(parent) = parent {
                 arena[parent].children.push(index);
             }

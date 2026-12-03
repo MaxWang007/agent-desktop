@@ -84,6 +84,7 @@ impl SystemOps for FailingAdapter {
 fn close_app_blocks_adapter_protected_process() {
     let err = execute(
         CloseAppArgs {
+            window_id: None,
             app: "CriticalThing".into(),
             force: false,
             policy: crate::InteractionPolicy::headless(),
@@ -113,6 +114,7 @@ fn close_app_blocks_adapter_protected_process() {
 fn graceful_close_reports_method_graceful_with_unverified_delivery() {
     let value = execute(
         CloseAppArgs {
+            window_id: None,
             app: "TextEdit".into(),
             force: false,
             policy: crate::InteractionPolicy::headless(),
@@ -132,6 +134,7 @@ fn graceful_close_reports_method_graceful_with_unverified_delivery() {
 fn close_app_propagates_adapter_errors() {
     let err = execute(
         CloseAppArgs {
+            window_id: None,
             app: "Ghost".into(),
             force: false,
             policy: crate::InteractionPolicy::headless(),
@@ -147,6 +150,7 @@ fn close_app_propagates_adapter_errors() {
 fn forced_close_reports_method_force_with_unverified_delivery() {
     let value = execute(
         CloseAppArgs {
+            window_id: None,
             app: "TextEdit".into(),
             force: true,
             policy: crate::InteractionPolicy::headless(),
@@ -166,6 +170,7 @@ fn forced_close_reports_method_force_with_unverified_delivery() {
 fn a_headless_graceful_close_reaches_the_adapter() {
     let value = execute(
         CloseAppArgs {
+            window_id: None,
             app: "TextEdit".into(),
             force: false,
             policy: crate::InteractionPolicy::headless(),

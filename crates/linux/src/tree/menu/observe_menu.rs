@@ -111,7 +111,7 @@ pub(crate) fn observe_menu(
     window: &WindowInfo,
     request: &ObservationRequest,
 ) -> Result<ObservedTree, AdapterError> {
-    let request = (*request).validate()?;
+    let request = request.clone().validate()?;
     let popups = popups_of(bus, window, request.deadline)?;
     let popup = outermost(popups)?;
     let mut root = rooted(&popup.root);

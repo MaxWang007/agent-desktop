@@ -4,10 +4,11 @@ use crate::{
 };
 
 use super::{
-    EvidenceRequirements, LocatorResolveRequest, ObservationBudget, evidence_plan::EvidencePlan,
+    EarlyStop, EvidenceRequirements, LocatorResolveRequest, ObservationBudget,
+    evidence_plan::EvidencePlan,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservationRequest {
     pub deadline: Deadline,
     pub max_raw_depth: u8,
@@ -16,6 +17,9 @@ pub struct ObservationRequest {
     evidence_plan: EvidencePlan,
     pub budget: ObservationBudget,
     pub observation_mode: ObservationMode,
+    /// Set when the selection is bounded: an adapter that walks in document
+    /// order may stop once this says enough matches were read.
+    pub early_stop: Option<EarlyStop>,
 }
 
 /// The observation-mode sub-struct: shallow-traversal and renderer-
@@ -39,12 +43,18 @@ pub struct ObservationMode {
 }
 
 impl ObservationRequest {
+    /// The finite native traversal ceiling shared by observation and ref resolution.
+    pub const MAX_RAW_DEPTH: u8 = 128;
+
     pub fn validate(self) -> Result<Self, AdapterError> {
         self.budget.validate()?;
-        if !(1..=50).contains(&self.max_raw_depth) {
+        if !(1..=Self::MAX_RAW_DEPTH).contains(&self.max_raw_depth) {
             return Err(AdapterError::new(
                 ErrorCode::InvalidArgs,
-                "max_raw_depth must be between 1 and 50",
+                format!(
+                    "max_raw_depth must be between 1 and {}",
+                    Self::MAX_RAW_DEPTH
+                ),
             ));
         }
         if self.max_logical_depth > self.max_raw_depth {
@@ -73,7 +83,7 @@ impl ObservationRequest {
     pub fn snapshot(options: &TreeOptions, deadline: Deadline) -> Self {
         Self {
             deadline,
-            max_raw_depth: 50,
+            max_raw_depth: Self::MAX_RAW_DEPTH,
             max_logical_depth: Self::snapshot_logical_depth(options),
             surface: options.surface,
             evidence_plan: EvidencePlan::uniform(EvidenceRequirements::snapshot()),
@@ -83,6 +93,7 @@ impl ObservationRequest {
                 force_renderer_accessibility: options.force_renderer_accessibility,
                 identity_only: false,
             },
+            early_stop: None,
         }
     }
 
@@ -109,6 +120,7 @@ impl ObservationRequest {
             evidence_plan: EvidencePlan::uniform(EvidenceRequirements::locator(query, request)),
             budget: ObservationBudget::default(),
             observation_mode: ObservationMode::default(),
+            early_stop: EarlyStop::for_selection(query, request.selection),
         }
     }
 
@@ -140,10 +152,11 @@ impl ObservationRequest {
             ),
             budget: ObservationBudget::default(),
             observation_mode: ObservationMode::default(),
+            early_stop: None,
         }
     }
 
-    pub fn evidence_for_raw_depth(self, raw_depth: u8) -> EvidenceRequirements {
+    pub fn evidence_for_raw_depth(&self, raw_depth: u8) -> EvidenceRequirements {
         self.evidence_plan.for_raw_depth(raw_depth)
     }
 
@@ -154,11 +167,17 @@ impl ObservationRequest {
         self
     }
 
-    pub fn descendant_evidence(self) -> EvidenceRequirements {
+    pub fn descendant_evidence(&self) -> EvidenceRequirements {
         self.evidence_plan.descendants()
     }
 
-    pub fn hydrates_root_name_from_children(self) -> bool {
+    pub fn hydrates_root_name_from_children(&self) -> bool {
         self.evidence_plan.hydrates_root_name_from_children()
+    }
+
+    /// Adds name and value reads so tokenless positional rows can be proven by name.
+    pub(crate) fn with_positional_name_evidence(mut self) -> Self {
+        self.evidence_plan = self.evidence_plan.with_names_and_values();
+        self
     }
 }

@@ -12,8 +12,10 @@ use crate::system::menu::overview::overview_open;
 use crate::system::process::process_lookup::Lookup;
 use crate::system::process::{proc_stat, process_facts};
 use crate::system::registry::toolkit;
+use crate::system::window::listed_frame::listed_frame;
 use crate::system::window::window_client::ClientWorld;
 use crate::system::window::window_filter::frame_state;
+use crate::system::x11::FrameFacts;
 use crate::system::x11::control::activate::active_window_within;
 use crate::system::x11::control::activate_error::ActivateError;
 use crate::system::x11::control::control_error::ControlError;
@@ -215,6 +217,10 @@ impl ClientWorld for LiveWorld<'_> {
         })
         .ok()
         .flatten()
+    }
+
+    fn frame_facts(&self, win: &WindowInfo) -> Option<FrameFacts> {
+        listed_frame(self.bus, win, self.deadline)
     }
 
     fn global_position(&self) -> bool {

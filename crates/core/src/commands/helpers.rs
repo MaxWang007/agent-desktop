@@ -19,7 +19,7 @@ pub(crate) use crate::system::app_lookup::{
 
 pub use super::window_target::AppArgs;
 pub(crate) use super::window_target::{
-    resolve_window_for_app, revalidate_window_for_mutation, window_op_command,
+    resolve_app_scope, resolve_window_for_app, revalidate_window_for_mutation, window_op_command,
 };
 
 pub struct RefArgs {
@@ -37,28 +37,42 @@ pub fn normalize_action_timeout_ms(raw: u64) -> Option<u64> {
     if raw == 0 { None } else { Some(raw) }
 }
 
+/// The deadline of a read command: the caller's `--timeout-ms`, or the
+/// standard operation budget when none was given.
+pub(crate) fn operation_deadline(timeout_ms: Option<u64>) -> Result<crate::Deadline, AppError> {
+    Ok(match timeout_ms {
+        Some(timeout_ms) => crate::Deadline::after(timeout_ms)?,
+        None => crate::Deadline::standard()?,
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_ref_with_context(
     ref_id: &str,
     adapter: &dyn PlatformAdapter,
     context: &CommandContext,
 ) -> Result<(RefEntry, crate::adapter::NativeHandle), AppError> {
+    resolve_ref_with_deadline(ref_id, adapter, context, crate::Deadline::standard()?)
+}
+
+pub(crate) fn resolve_ref_with_deadline(
+    ref_id: &str,
+    adapter: &dyn PlatformAdapter,
+    context: &CommandContext,
+    deadline: crate::Deadline,
+) -> Result<(RefEntry, crate::adapter::NativeHandle), AppError> {
     let entry = load_ref_entry(ref_id, context)?;
-    let handle = crate::refs::resolve_saved_ref::resolve_saved_ref(
-        adapter,
-        &entry,
-        crate::Deadline::standard()?,
-        None,
-    )
-    .inspect_err(|err| {
-        let _ = context.trace_lazy("ref.resolve.error", || {
-            json!({
-                "ref": ref_id,
-                "code": err.code.as_str(),
-                "message": err.message.clone(),
-                "details": err.details.clone()
-            })
-        });
-    })?;
+    let handle = crate::refs::resolve_saved_ref::resolve_saved_ref(adapter, &entry, deadline, None)
+        .inspect_err(|err| {
+            let _ = context.trace_lazy("ref.resolve.error", || {
+                json!({
+                    "ref": ref_id,
+                    "code": err.code.as_str(),
+                    "message": err.message.clone(),
+                    "details": err.details.clone()
+                })
+            });
+        })?;
     tracing::debug!("resolve: {} resolved successfully", ref_id);
     context.trace_lazy("ref.resolve.ok", || json!({ "ref": ref_id }))?;
     Ok((entry, handle))

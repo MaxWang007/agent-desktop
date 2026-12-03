@@ -24,6 +24,17 @@ impl LinuxAdapter {
     }
 }
 
+impl Drop for LinuxAdapter {
+    /// The accessibility connection closes when the adapter drops, so the
+    /// settle for the last X11 key is paid first, while the client is still on
+    /// the bus. An adapter that leaves while another adapter still holds an
+    /// announced connection removes no listener, so it waits for nothing and
+    /// leaves that settle to the last one.
+    fn drop(&mut self) {
+        self.bus.release_announcement();
+    }
+}
+
 impl Default for LinuxAdapter {
     fn default() -> Self {
         Self::new()

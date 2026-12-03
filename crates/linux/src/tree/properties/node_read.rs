@@ -294,7 +294,14 @@ pub(crate) async fn read_node_limited(
         },
         async {
             if purpose.identity() {
-                read_grid_facts(connection, element, &interfaces, liveness).await
+                read_grid_facts(
+                    connection,
+                    element,
+                    &interfaces,
+                    properties.name.is_blank(),
+                    liveness,
+                )
+                .await
             } else {
                 Ok(GridRead::default())
             }

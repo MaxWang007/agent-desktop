@@ -147,7 +147,7 @@ fn a_twin_entry_is_refused_as_a_twin_before_any_live_search() {
     assert!(!error.message.contains("budget"));
     let suggestion = error.suggestion.as_deref().unwrap_or("");
     assert!(!suggestion.contains("--timeout-ms"));
-    assert!(suggestion.contains("mouse-click --xy"));
+    assert!(!suggestion.contains("mouse-click --xy"));
     assert_eq!(error.details.unwrap()["kind"], "identity_not_unique");
     assert_eq!(adapter.counts(), (0, 0, 0, 0));
 }
@@ -287,4 +287,70 @@ fn an_unproven_entry_is_never_landed_provisionally() {
 
     assert_eq!(error.details.unwrap()["kind"], "identity_unproven");
     assert_eq!(adapter.counts(), (0, 0, 0, 0));
+}
+
+fn tokened(entry: &mut crate::RefEntry) {
+    entry.identity.retained_object = Some("token:axtok1:page-7:node-3".into());
+}
+
+#[test]
+fn a_dead_token_re_identifies_a_unique_ref_by_its_capture_proof() {
+    let _guard = HomeGuard::new();
+    let mut adapter = RuleAdapter::new(tree_with(vec![
+        node("button", "Cancel"),
+        node("button", "Run"),
+    ]));
+    adapter.dead_token = true;
+    let mut entry = capture(adapter.observed.clone(), "Run");
+    tokened(&mut entry);
+
+    let Ok(handle) = resolve(&adapter, &entry) else {
+        panic!("one live match must land after the token died");
+    };
+
+    assert_eq!(handle.downcast_ref::<&str>(), Some(&"anchor"));
+    assert_eq!(adapter.counts().2, 1);
+    let anchor = adapter.anchored.lock().unwrap().clone().expect("anchor");
+    assert!(anchor.identity.retained_object.is_none());
+}
+
+#[test]
+fn a_dead_token_with_no_live_match_is_stale_and_with_two_is_ambiguous() {
+    let _guard = HomeGuard::new();
+    let mut gone = RuleAdapter::new(tree_with(vec![node("button", "Cancel")]));
+    gone.dead_token = true;
+    let mut entry = entry();
+    tokened(&mut entry);
+    entry.identity.proof = crate::IdentityProof::Unique;
+    let Err(stale) = resolve(&gone, &entry) else {
+        panic!("no live match");
+    };
+    assert_eq!(stale.code, ErrorCode::StaleRef);
+
+    let mut twins = RuleAdapter::new(tree_with(vec![
+        node("button", "Run"),
+        node("button", "Run"),
+    ]));
+    twins.dead_token = true;
+    let Err(ambiguous) = resolve(&twins, &entry) else {
+        panic!("two live matches");
+    };
+    assert_eq!(ambiguous.code, ErrorCode::AmbiguousTarget);
+}
+
+#[test]
+fn a_dead_token_on_a_ref_not_unique_at_capture_stays_refused() {
+    let _guard = HomeGuard::new();
+    let mut adapter = RuleAdapter::new(tree_with(vec![node("button", "Run")]));
+    adapter.dead_token = true;
+    let mut entry = entry();
+    tokened(&mut entry);
+    entry.identity.proof = crate::IdentityProof::Twins;
+
+    let Err(error) = resolve(&adapter, &entry) else {
+        panic!("a twin at capture cannot be re-identified");
+    };
+
+    assert_eq!(error.code, ErrorCode::AmbiguousTarget);
+    assert_eq!(adapter.anchors.load(Ordering::SeqCst), 0);
 }

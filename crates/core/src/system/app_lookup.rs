@@ -99,7 +99,7 @@ fn select_unique_app(mut candidates: Vec<AppInfo>, label: &str) -> Result<AppInf
             ErrorCode::AppNotFound,
             format!("Application '{label}' was not found with exact process identity"),
         )
-        .with_suggestion("Application name as reported by list-apps")
+        .with_suggestion("Run list-apps to see the running applications, then pass the name it reports. The application may have quit or restarted: a restarted application needs a fresh snapshot")
         .unsent()
         .into()),
         1 => Ok(candidates.swap_remove(0)),
@@ -244,7 +244,7 @@ pub(crate) fn revalidate_app_for_mutation(
     }
 }
 
-fn exact_apps(
+pub(crate) fn exact_apps(
     adapter: &dyn PlatformAdapter,
     name: &str,
     bundle_id: Option<&str>,

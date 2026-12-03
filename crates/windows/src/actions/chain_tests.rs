@@ -237,6 +237,59 @@ fn a_legacy_not_enabled_refusal_is_an_absent_route_only_on_an_enabled_element() 
 }
 
 #[test]
+#[cfg(target_os = "windows")]
+fn a_legacy_press_refused_on_an_enabled_element_is_an_absent_route_the_chain_falls_through() {
+    use super::Press;
+    use crate::system::runtime::hresult::UIA_E_ELEMENTNOTENABLED;
+    use crate::tree::automation::UiaFailure;
+
+    let calls = Cell::new((0, 0));
+    let mut press = || {
+        calls.set((calls.get().0 + 1, calls.get().1));
+        let delivered = Press::LegacyDefaultAction
+            .classify(UiaFailure::Hresult(UIA_E_ELEMENTNOTENABLED), Some(true))?;
+        Ok(DeliveryOutcome::from_delivery(delivered, false))
+    };
+    let mut invoke = || {
+        calls.set((calls.get().0, calls.get().1 + 1));
+        Ok(DeliveryOutcome::Delivered(DeliveryObservation::Verified))
+    };
+    let steps = execute_chain(
+        &mut offered([
+            rung(LEGACY, true, false, &mut press),
+            rung(PATTERN, true, false, &mut invoke),
+        ]),
+        InteractionPolicy::headless(),
+        deadline(5_000),
+        "retry",
+    )
+    .expect("an absent default action moves the chain on instead of stopping it");
+
+    assert_eq!(calls.get(), (1, 1));
+    assert_eq!(steps.len(), 2);
+    assert!(matches!(steps[0].outcome, ActionStepOutcome::Skipped));
+    assert_eq!(steps[1].verified(), Some(true));
+}
+
+#[test]
+#[cfg(target_os = "windows")]
+fn a_disabled_elements_refusal_and_an_invoke_refusal_stay_errors() {
+    use super::Press;
+    use crate::system::runtime::hresult::UIA_E_ELEMENTNOTENABLED;
+    use crate::tree::automation::UiaFailure;
+
+    let refused = UiaFailure::Hresult(UIA_E_ELEMENTNOTENABLED);
+    let disabled = Press::LegacyDefaultAction
+        .classify(refused, Some(false))
+        .expect_err("a disabled element's refusal is a real failure");
+    assert_eq!(disabled.code, ErrorCode::ActionFailed);
+    let invoke = Press::Invoke
+        .classify(refused, Some(true))
+        .expect_err("only the Legacy bridge answers absence this way");
+    assert_eq!(invoke.code, ErrorCode::ActionFailed);
+}
+
+#[test]
 fn a_press_whose_target_vanishes_reports_delivered_unverified_and_no_safe_retry() {
     use crate::actions::mutation::classify_write_failure;
     use crate::system::runtime::hresult::UIA_E_ELEMENTNOTAVAILABLE;

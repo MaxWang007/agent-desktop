@@ -136,10 +136,12 @@ fn a_pointer_select_is_verified_only_by_the_read_back() {
         DeliveryDisposition::DeliveredUnverified
     );
     assert_eq!(unread.steps[0].verified(), None);
-    let error = by_pointer_result(steps(), DeliveryObservation::Unverified).expect_err("unchanged");
-    assert_eq!(error.code, ErrorCode::ActionFailed);
-    assert_eq!(error.disposition, DeliverySemantics::delivered_unverified());
-    assert_eq!(error.details.expect("details")["cause"], "write_ignored");
+    let unselected =
+        by_pointer_result(steps(), DeliveryObservation::Unverified).expect("unselected");
+    assert_eq!(
+        unselected.disposition().delivery(),
+        DeliveryDisposition::DeliveredUnverified
+    );
 }
 
 #[test]

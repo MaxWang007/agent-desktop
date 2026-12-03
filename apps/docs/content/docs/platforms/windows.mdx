@@ -9,6 +9,7 @@ agent-desktop reads Windows apps through UI Automation (UIA). The loop, refs, JS
 ## Requirements
 
 - Windows 10 1809 or later, or Windows Server 2019 or later, on x64 or ARM64.
+- The executable links the Microsoft C runtime statically, so it does not need the Visual C++ Redistributable.
 - The interactive desktop session of the signed-in user. Session 0 (services and SYSTEM tasks), Server Core, the secure desktop (UAC prompts and the sign-in screen), a locked desktop, and another user's session are not supported.
 - The binary is unsigned. SmartScreen can warn on a browser download, antivirus can quarantine it, and Smart App Control on a clean Windows 11 install blocks it.
 
@@ -45,14 +46,15 @@ Headless ref actions never move the user's foreground. The client turns off `Aut
 
 ## App naming
 
-- `launch` takes an absolute path, or a bare name under System32 or the Windows directory, with or without `.exe` (`notepad` or `notepad.exe`). It does not resolve a display name such as "Google Chrome".
+- `launch` takes an absolute path, a bare name under System32 or the Windows directory, or a name registered under the `App Paths` registry key (`chrome`, `wordpad`), with or without `.exe`. It also takes the application user model id of a packaged app, such as `Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`, with or without a `shell:AppsFolder\` prefix. It does not resolve a display name such as "Google Chrome".
+- Helper processes of one program count as a single running instance for `launch`. A running instance that shows no window, such as an app in the tray, cannot be attached to, so `launch` starts the program again and a single-instance app shows its window.
 - For a running app, pass the name `list-apps` prints to `--app`, such as `notepad.exe`.
 - Window ids are `w-` followed by the window handle. A hosted (UWP) app is reported through its `ApplicationFrameHost` frame.
-- A window behind another window is drivable. A minimized one is not: every element reports `offscreen`. Headless `restore` of a minimized window fails with `POLICY_DENIED` and nothing is sent, because some applications activate themselves when restored, whatever show command is used; `restore --headed` un-minimizes it and may take the user's foreground. Restoring a maximized window stays headless.
+- A window behind another window is drivable. A minimized one is not: a snapshot marks every element `offscreen`. Headless `restore` of a minimized window fails with `POLICY_DENIED` and nothing is sent, because some applications activate themselves when restored, whatever show command is used; `restore --headed` un-minimizes it and may take the user's foreground. Restoring a maximized window stays headless.
 
 ## Surfaces
 
-`supported_surfaces` lists `window`, `focused`, `sheet` (a Chromium modal), `menu`, and the shell kinds `start-menu`, `taskbar`, `system-tray`, `system-tray-overflow`, and `action-center`. There is no `menubar` surface. `snapshot --surface KIND` reads a shell surface without `--app` and without `--headed`; a closed one returns `WINDOW_NOT_FOUND` with a suggestion that names `open-system-surface`. The `menu` detector covers classic Win32, WPF, and Chromium or Electron menus, but not WinUI 3 or MSIX hosts, so read "no menu" as "not detected" there. See [Surfaces](/desktop/surfaces).
+`supported_surfaces` lists `window`, `focused`, `sheet` (a Chromium modal), `menu`, and the shell kinds `start-menu`, `taskbar`, `system-tray`, `system-tray-overflow`, and `action-center`. There is no `menubar` surface. `open-system-surface --surface action-center` raises the notification center with Win+A before Windows 11 and with Win+N from Windows 11 (build 22000), where Win+A opens Quick Settings. `snapshot --surface KIND` reads a shell surface without `--app` and without `--headed`; a closed one returns `WINDOW_NOT_FOUND` with a suggestion that names `open-system-surface`. The `menu` detector covers classic Win32, WPF, and Chromium or Electron menus, but not WinUI 3 or MSIX hosts, so read "no menu" as "not detected" there. See [Surfaces](/desktop/surfaces).
 
 ## Use PowerShell
 
@@ -79,9 +81,18 @@ Use `$env:NAME = 'value'` instead of `export`, and `| ConvertFrom-Json` instead 
 Chromium 138 and later exposes a full UIA tree with no flag, but the first read starts the renderer's accessibility build and returns a small fraction of the tree. A cold launch takes 10 to 25 seconds to settle.
 
 - Pass a longer `--timeout-ms` to `snapshot` instead of concluding the tree is empty.
+- A window that stays thin after the settle returns `ACTION_FAILED` and names `--force-electron-a11y` in its suggestion, instead of a bare `TIMEOUT`.
 - A settled tree with boundary nodes carrying `children_count` and no controls is a depth effect: drill into a boundary with `snapshot --root`.
 - For the web contents of an app you can launch fresh, `launch --cdp` opens a DevTools port for agent-browser; see [Chromium and Electron apps](/desktop/guides/chromium-and-electron).
 - A WPF window read before its automation peer exists can bind an empty generic provider. Take a new snapshot after a few seconds.
+
+## Actions that open dialogs, expanders and editors
+
+- `click` on a button that offers Expand and Collapse but no Invoke toggles it through ExpandCollapse and reads the state back. It takes the foreground, so headless it returns `POLICY_DENIED`; pass `--headed`.
+- A press that opens a modal dialog returns `delivered_verified` as soon as the target process shows a new window. Read the dialog by its own window id from `list-windows`.
+- A text control that exposes `TextPattern` and no `ValuePattern` advertises `TypeText` and gets a ref. `get` returns its document text up to 2048 characters.
+- A selection container such as a list box advertises `Select`; pass the item name.
+- A snapshot walks up to 128 raw levels. A target at a higher integrity level than the caller returns `PERM_DENIED` when its tree is hidden by UIPI, never an empty complete tree.
 
 ## Troubleshooting
 
@@ -96,6 +107,8 @@ Chromium 138 and later exposes a full UIA tree with no flag, but the first read 
     <tr><td><code>POLICY_DENIED</code> with <code>details.foreground_effect</code> from a ref action</td><td>The route sets focus or opens a popup over the user's window</td><td>Pass <code>--headed</code>; <code>details.mechanisms</code> names the route</td></tr>
     <tr><td><code>POLICY_DENIED</code> from <code>open-system-surface</code> or a notification command</td><td>The command raises shell chrome, which takes the foreground</td><td>Pass <code>--headed</code>, or open the surface yourself first</td></tr>
     <tr><td><code>wait --notification</code> times out while toasts are posted</td><td>The Action Center collects a toast only while open</td><td>Hold the center open, or confirm with <code>list-notifications</code> while it is open</td></tr>
+    <tr><td><code>INTERNAL</code>: <code>EnumWindows failed to enumerate top-level windows</code></td><td>The caller runs on a window station or desktop it cannot read: a sandbox, a service or an ssh login</td><td>Run in the user's interactive session. <code>details</code> names <code>window_station</code>, <code>desktop</code>, <code>session_id</code> and the Win32 codes</td></tr>
+    <tr><td><code>close-app</code> returns <code>TIMEOUT</code> with <code>details.cause: dialog_pending</code></td><td>The app is waiting on a dialog, such as a save prompt, and has not exited</td><td>Answer the sheet in <code>details.sheets</code>; <code>--force</code> discards unsaved work</td></tr>
     <tr><td>A hosted app reads as <code>ApplicationFrameHost</code></td><td>The app is suspended</td><td>Activate the app so it resumes, then list again</td></tr>
     <tr><td>The binary will not start</td><td>SmartScreen, antivirus quarantine, or Smart App Control</td><td>Choose <strong>More info</strong>, then <strong>Run anyway</strong>; restore a quarantined file after checking its SHA-256 checksum</td></tr>
     <tr><td>Headed coordinates land offset on a scaled display</td><td>A host process locked an incompatible DPI awareness</td><td>Run from a plain terminal and prefer refs to <code>--xy</code></td></tr>

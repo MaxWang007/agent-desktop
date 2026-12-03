@@ -34,7 +34,7 @@ The grant belongs to the app that launched agent-desktop, not to the shell. A di
 }
 ```
 
-`automation` stays `unknown` until macOS would need to prompt. `permissions --request` is the only path that prompts, and it covers Automation; `--guide` covers Accessibility and Screen Recording. Under tmux, the guide offers the app that started the tmux server, which can differ from the terminal you attach from. Under SSH there is no launching app, so the guide offers the `agent-desktop` binary.
+`automation` stays `unknown` until macOS would need to prompt, and also while System Events is not running. `permissions --request` is the only path that prompts, and it covers Automation; `--guide` covers Accessibility and Screen Recording. Before it asks for Automation, `--request` starts System Events in the background, and the prompt gets at most 5 seconds. A prompt still open then returns `PERM_DENIED` with `details.kind` `automation_permission_pending`; answer it and run `permissions` again. If System Events does not start, `--request` returns `APP_UNRESPONSIVE` with `details.kind` `automation_target_unavailable`. `--request` never prompts while the screen is locked. Under tmux, the guide offers the app that started the tmux server, which can differ from the terminal you attach from. Under SSH there is no launching app, so the guide offers the real `agent-desktop` binary, with an npm symlink resolved to the file it points to, because macOS records a grant against that file.
 
 ## What works headless
 
@@ -64,16 +64,31 @@ A text field that shows a file's name, such as a Finder name cell, does not rena
 
 Judge delivery by observation. AX return codes do not prove an effect: an app can return success from an action that does nothing, so re-read with `get`, `is`, or a snapshot.
 
+## Windows
+
+`list-windows`, `snapshot --app` and `screenshot --app` read one set of windows per app. A window on another Space or in full screen is in that set when the window server places it on a Space other than the active one; `snapshot` and ref actions reach it without switching Spaces, and `screenshot` returns `ACTION_FAILED` until its Space is active. The scan for such a window reads a bounded range of accessibility element ids, so a window created long after its app started can be missed. An app can expose two accessibility windows for one window number. `snapshot` reads such a window through the first one the app lists, a sheet, popover or alert is looked for in each of them, a ref in that window keeps both as candidates and lands by its saved path and identity, and a window command on it returns `AMBIGUOUS_TARGET`. A focused window that no inventory lists, such as a system panel above the Dock level, is treated as no focused window.
+
 ## App naming
 
 `--app` takes the display name `list-apps` prints, such as `"System Settings"` or `"TextEdit"`, or a bundle ID such as `com.apple.TextEdit`; both rank equally. An executable name, such as `ControlCenter` for Control Center, counts only when no running app has it as its display name or bundle ID. When two running apps match equally, the command returns `AMBIGUOUS_TARGET`; target one by its bundle ID. `launch` accepts the same display name or bundle ID. Window ids such as `w-4521` stay valid for the life of the window; find them with `list-windows`.
+
+## Action postconditions
+
+- `expand` on an `AXComboBox` with no `AXExpand` and no settable `AXExpanded` tries `AXShowMenu`, then `AXPress`, and reads the expanded state after each. A pop-up or menu button opens through its menu child, and `collapse` cancels that menu.
+- A headless `scroll` that sets a scroll bar's value is `delivered_verified` only when the scrolled content moved. If it did not, the error is `ACTION_FAILED` with `details.kind` `scroll_content_unmoved`.
+- A click whose `AXOpen` closes the sheet that holds its own target is `delivered_verified` once the owning window no longer lists the sheet. A sheet cancelled in the same moment reads the same way, so read the result from its destination.
+- A headless action on a target that stays disabled for 1 second, while its application is in the background, fails with `ACTION_FAILED` and `details.kind` `target_disabled_app_inactive`. AppKit disables commands such as Save while the application is inactive, so waiting does not help. Use `--headed` only when the user asked for it.
+
+## Locked screen
+
+`status` reports `data.session.state`. While the screen is locked, or the process has no console session, a command that fails because the display or another app cannot be read returns `ACTION_FAILED` with `details.kind` `screen_locked` or `no_console_session`, never `APP_UNRESPONSIVE`, and keeps the operation's delivery disposition. Unlock the Mac, then read the current state with a fresh snapshot before deciding whether to repeat the command; agent-desktop cannot unlock it.
 
 ## Surfaces
 
 `supported_surfaces` lists `window`, `focused`, `menu`, `menubar`, `sheet`, `popover`, `alert`, `dock`, and `menu-bar-extras`. Use `--surface menubar` for an app's File, Edit, and View menus. Use `--surface menu-bar-extras` for status items: without `--app` it reads system items such as Wi-Fi, Battery, and Clock; with `--app` it reads that app's own item. Use `--surface dock` for the Dock. These shell surfaces are available headless through `open-system-surface`. A background app with no window, such as a menu-bar app or Control Center, can be read through its process. This applies to `window`, `menubar`, and `menu-bar-extras`, not `focused`; a regular app that has not shown a window returns `WINDOW_NOT_FOUND`. While a menu, sheet, alert, or popover is open, refs from the window tree behind it are the wrong target. See [Surfaces](/desktop/surfaces).
 ## Keys and notifications
 
-- The primary modifier is `cmd`: `press cmd+c --app "TextEdit"`. Punctuation keys work as the symbol or by name (`comma`, `period`, `slash`).
+- The primary modifier is `cmd`: `press cmd+c --app "TextEdit"`. Punctuation keys work as the symbol or by name (`comma`, `period`, `slash`). Letters and punctuation are sent with the key that types them in the active keyboard layout, with Command held when the combo holds `cmd`, so `press cmd+a` selects all on AZERTY too. A letter the layout cannot place falls back to its US key position, except in a `cmd` combo, which is refused when the layout cannot be read.
 - `cmd+q`, `cmd+shift+q`, `cmd+alt+esc`, `ctrl+cmd+q`, and `cmd+shift+delete` return `POLICY_DENIED` unless you pass `--force`. To quit an app, use `close-app`.
 - `press cmd+s --app "TextEdit"` sends the chord only when that app is frontmost. For a background app it returns `ACTION_FAILED` (`check: process_focus`) and sends nothing.
 - A Save panel's name field takes a file name, never a path, and macOS shows a `/` typed there as `:`. Choose the folder with the panel's Where pop-up, which opens a menu and so needs `--headed`. Confirm the file on disk afterwards.

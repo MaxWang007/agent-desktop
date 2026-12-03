@@ -21,6 +21,16 @@ fn activate_candidates<T>(
     Ok(DeliveryOutcome::NotDelivered)
 }
 
+#[cfg(any(target_os = "macos", test))]
+const TEXT_INPUT_ROLES: [&str; 3] = ["AXTextField", "AXTextArea", "AXComboBox"];
+
+/// `AXConfirm` on a text input commits what it holds; it never activates the
+/// row or cell the input sits in.
+#[cfg(any(target_os = "macos", test))]
+fn confirm_commits_text_input(role: Option<&str>, action: &str) -> bool {
+    action == "AXConfirm" && role.is_some_and(|role| TEXT_INPUT_ROLES.contains(&role))
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
     use agent_desktop_core::{AdapterError, Deadline, DeliveryOutcome};
@@ -44,11 +54,10 @@ mod imp {
         element: &AXElement,
         deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
-        let instant = deadline;
         if crate::actions::select::container_select::element_activates_by_selection(
             element, deadline,
         ) && crate::tree::properties::selection_owner::selects_only_through_container(
-            element, instant,
+            element, deadline,
         ) {
             return Ok(DeliveryOutcome::NotDelivered);
         }
@@ -56,7 +65,7 @@ mod imp {
             element,
             "AXChildren",
             MAX_CANDIDATES,
-            instant,
+            deadline,
         )
         .ok()
         .flatten()
@@ -66,9 +75,20 @@ mod imp {
             &children,
             |child| crate::actions::background_effect::press_disturbs(child, deadline),
             |child, action| {
+                if action == "AXConfirm" && commits_text_input(child, deadline) {
+                    return Ok(DeliveryOutcome::NotDelivered);
+                }
                 crate::actions::ax_helpers::perform_observed_action(child, action, deadline)
             },
         )
+    }
+
+    fn commits_text_input(child: &AXElement, deadline: Deadline) -> bool {
+        let role =
+            crate::tree::properties::attributes::copy_string_attr_result(child, "AXRole", deadline)
+                .ok()
+                .flatten();
+        super::confirm_commits_text_input(role.as_deref(), "AXConfirm")
     }
 }
 
@@ -78,6 +98,16 @@ pub(crate) use imp::activate_descendant;
 mod tests {
     use super::*;
     use agent_desktop_core::DeliveryObservation;
+
+    #[test]
+    fn confirm_on_a_text_input_is_a_commit_not_a_row_activation() {
+        for role in TEXT_INPUT_ROLES {
+            assert!(confirm_commits_text_input(Some(role), "AXConfirm"));
+            assert!(!confirm_commits_text_input(Some(role), "AXOpen"));
+        }
+        assert!(!confirm_commits_text_input(Some("AXCell"), "AXConfirm"));
+        assert!(!confirm_commits_text_input(None, "AXConfirm"));
+    }
 
     #[test]
     fn unverified_descendant_delivery_stops_before_another_action_or_sibling() {

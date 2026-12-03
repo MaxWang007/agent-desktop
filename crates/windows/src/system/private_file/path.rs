@@ -198,6 +198,16 @@ fn require_regular_leaf(file: &File, what: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether the existing directory at `path` is owned by a principal this
+/// process's token could have produced as an owner. The directory is opened
+/// without following a reparse point, and a reparse point or a non-directory
+/// is an error, never an answer.
+pub(super) fn directory_owned_by_eligible_principal(path: &Path) -> std::io::Result<bool> {
+    let directory = open_directory_no_follow(path, FILE_READ_ATTRIBUTES | READ_CONTROL)?;
+    require_verified_directory(&directory)?;
+    owner::directory_owner_is_eligible(&directory)
+}
+
 pub(super) fn require_verified_lease_directory(directory: &File) -> std::io::Result<()> {
     require_verified_directory(directory)
 }

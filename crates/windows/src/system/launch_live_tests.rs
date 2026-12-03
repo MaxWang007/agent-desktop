@@ -3,7 +3,7 @@ use super::{KillOnDrop, copy_system_exe, matching_pids, scratch_dir, start_named
 use crate::system::test_support::test_time::test_lease;
 
 #[test]
-fn attach_true_windowless_does_not_launch_second_process() {
+fn a_running_instance_without_a_window_is_launched_again_not_attached() {
     let dir = scratch_dir("windowless");
     let probe = copy_system_exe("ping.exe", &dir, "launchprobe_ping.exe");
     let image = "launchprobe_ping.exe";
@@ -19,19 +19,15 @@ fn attach_true_windowless_does_not_launch_second_process() {
         },
         test_lease(1_000),
     )
-    .expect("attaching to a windowless process is a successful launch, not a failure");
+    .expect("a launch that finds no window to attach to starts the program");
+    let _started = KillOnDrop(result.pid);
     assert!(
         result.window.is_none(),
         "a windowless process reports no window rather than an error: {result:?}"
     );
-    assert_eq!(
+    assert_ne!(
         result.pid, running[0],
-        "attach returns the already-running process rather than starting one"
-    );
-    assert_eq!(
-        matching_pids(image).len(),
-        1,
-        "attach must not spawn a second process"
+        "an instance with no window cannot be attached to, so the launch starts one"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -143,11 +139,12 @@ fn a_launch_with_arguments_spawns_even_when_several_instances_run() {
 }
 
 #[test]
-fn a_bare_launch_is_ambiguous_when_several_instances_run() {
+fn a_bare_launch_spawns_when_several_instances_run_and_none_shows_a_window() {
     let (dir, _running) = two_running_probes("two_bare");
     let probe = dir.join("launchprobe_two_bare.exe");
+    let before = matching_pids("launchprobe_two_bare.exe");
 
-    let error = launch_app_impl(
+    let result = launch_app_impl(
         probe.to_str().expect("utf8 path"),
         &LaunchOptions {
             attach_if_running: true,
@@ -156,10 +153,11 @@ fn a_bare_launch_is_ambiguous_when_several_instances_run() {
         },
         test_lease(10_000),
     )
-    .expect_err("a bare attach has to choose one of two instances");
+    .expect("no instance shows a window, so there is nothing to choose between");
+    let _started = KillOnDrop(result.pid);
 
-    assert_eq!(error.code, agent_desktop_core::ErrorCode::AmbiguousTarget);
-    assert_eq!(matching_pids("launchprobe_two_bare.exe").len(), 2);
+    assert_eq!(before.len(), 2);
+    assert!(!before.contains(&result.pid), "{result:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

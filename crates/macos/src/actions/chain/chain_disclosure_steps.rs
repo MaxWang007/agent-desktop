@@ -1,5 +1,8 @@
 #[cfg(target_os = "macos")]
-mod imp {
+pub(in crate::actions::chain) mod imp {
+    use crate::actions::chain::chain_disclosure_menu::{
+        open_combo_box, open_menu, opens_a_menu, set_menu_open,
+    };
     use crate::tree::AXElement;
     use agent_desktop_core::{AdapterError, Deadline, DeliveryObservation, DeliveryOutcome};
     use std::time::{Duration, Instant};
@@ -23,8 +26,12 @@ mod imp {
         expanded: bool,
         deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
-        let (satisfied, allow_toggle) =
-            disclosure_plan(disclosed_state(element, deadline)?, expanded);
+        let initial = disclosed_state(element, deadline)?;
+        let role = crate::tree::surface_read::string(element, "AXRole", deadline)?;
+        if opens_a_menu(role.as_deref()) {
+            return set_menu_open(element, expanded, initial, deadline);
+        }
+        let (satisfied, allow_toggle) = disclosure_plan(initial, expanded);
         if satisfied {
             return Ok(DeliveryOutcome::Satisfied);
         }
@@ -64,7 +71,7 @@ mod imp {
                 }
             }
         }
-        Ok(DeliveryOutcome::NotDelivered)
+        open_combo_box(element, expanded, deadline)
     }
 
     /// An outline row publishes its disclosure state but no action that
@@ -141,7 +148,9 @@ mod imp {
         }
     }
 
-    fn stop_if_delivered(outcome: DeliveryOutcome) -> Option<DeliveryOutcome> {
+    pub(in crate::actions::chain) fn stop_if_delivered(
+        outcome: DeliveryOutcome,
+    ) -> Option<DeliveryOutcome> {
         matches!(outcome, DeliveryOutcome::Delivered(_)).then_some(outcome)
     }
 
@@ -149,19 +158,25 @@ mod imp {
         (current == Some(desired), current == Some(!desired))
     }
 
-    fn verify_disclosure(
+    /// What a disclosure read proved after a mutation: the wanted state, the
+    /// state before it, or nothing readable at all.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(in crate::actions::chain) enum DisclosureVerdict {
+        Opened,
+        StillClosed,
+        Unobserved,
+    }
+
+    pub(in crate::actions::chain) fn judge_disclosure(
         element: &AXElement,
         expanded: bool,
         deadline: Deadline,
-    ) -> Result<DeliveryOutcome, AdapterError> {
+    ) -> Result<DisclosureVerdict, AdapterError> {
         let local_end = Instant::now() + Duration::from_millis(200);
         loop {
             let current_state = disclosed_state(element, deadline)?;
-            match current_state {
-                Some(current) if current == expanded => {
-                    return Ok(DeliveryOutcome::Delivered(DeliveryObservation::Verified));
-                }
-                _ => {}
+            if current_state == Some(expanded) {
+                return Ok(DisclosureVerdict::Opened);
             }
             if deadline.is_expired() {
                 return Err(deadline.timeout_error().with_details(serde_json::json!({
@@ -169,30 +184,43 @@ mod imp {
                 })));
             }
             if std::time::Instant::now() >= local_end {
-                return unobserved_delivery(current_state, expanded);
+                return Ok(if current_state == Some(!expanded) {
+                    DisclosureVerdict::StillClosed
+                } else {
+                    DisclosureVerdict::Unobserved
+                });
             }
             let pause = deadline.remaining_slice(Duration::from_millis(20))?;
             std::thread::sleep(pause.min(Duration::from_millis(20)));
         }
     }
 
-    fn unobserved_delivery(
-        last_state: Option<bool>,
+    pub(in crate::actions::chain) fn verify_disclosure(
+        element: &AXElement,
         expanded: bool,
+        deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
-        if last_state == Some(!expanded) {
-            Err(AdapterError::new(
-                agent_desktop_core::ErrorCode::ActionFailed,
-                "Disclosure action completed but the requested expanded state was not observed",
-            )
-            .with_disposition(agent_desktop_core::DeliverySemantics::delivered_unverified())
-            .with_suggestion("Inspect the expanded state before deciding whether to retry."))
-        } else {
-            Ok(DeliveryOutcome::Delivered(DeliveryObservation::Unverified))
+        match judge_disclosure(element, expanded, deadline)? {
+            DisclosureVerdict::Opened => {
+                Ok(DeliveryOutcome::Delivered(DeliveryObservation::Verified))
+            }
+            DisclosureVerdict::StillClosed => Err(still_closed_failure()),
+            DisclosureVerdict::Unobserved => {
+                Ok(DeliveryOutcome::Delivered(DeliveryObservation::Unverified))
+            }
         }
     }
 
-    fn disclosed_state(
+    pub(in crate::actions::chain) fn still_closed_failure() -> AdapterError {
+        AdapterError::new(
+            agent_desktop_core::ErrorCode::ActionFailed,
+            "Disclosure action completed but the requested expanded state was not observed",
+        )
+        .with_disposition(agent_desktop_core::DeliverySemantics::delivered_unverified())
+        .with_suggestion("Inspect the expanded state before deciding whether to retry.")
+    }
+
+    pub(in crate::actions::chain) fn disclosed_state(
         element: &AXElement,
         deadline: Deadline,
     ) -> Result<Option<bool>, AdapterError> {
@@ -204,6 +232,9 @@ mod imp {
             return Ok(Some(value));
         }
         let role = crate::tree::surface_read::string(element, "AXRole", instant)?;
+        if opens_a_menu(role.as_deref()) {
+            return Ok(Some(open_menu(element, deadline)?.is_some()));
+        }
         if role.as_deref() != Some("AXDisclosureTriangle") {
             return Ok(None);
         }
@@ -218,11 +249,14 @@ mod imp {
         ))
     }
 
-    fn prepare(element: &AXElement, deadline: Deadline) -> Result<(), AdapterError> {
+    pub(in crate::actions::chain) fn prepare(
+        element: &AXElement,
+        deadline: Deadline,
+    ) -> Result<(), AdapterError> {
         crate::tree::properties::attributes::set_messaging_timeout(element, deadline)
     }
 
-    fn after_delivery(error: AdapterError) -> AdapterError {
+    pub(in crate::actions::chain) fn after_delivery(error: AdapterError) -> AdapterError {
         let mut delivery = crate::actions::DeliveryTracker::default();
         delivery.mark_delivered();
         delivery.annotate(error)
@@ -231,8 +265,8 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::{
-            DeliveryObservation, DeliveryOutcome, disclosure_plan, judge_press, stop_if_delivered,
-            unobserved_delivery,
+            DeliveryObservation, DeliveryOutcome, after_delivery, disclosure_plan, judge_press,
+            still_closed_failure, stop_if_delivered,
         };
 
         #[test]
@@ -264,21 +298,14 @@ mod imp {
         }
 
         #[test]
-        fn unobserved_delivery_preserves_honest_unknown_state() {
+        fn a_disclosure_observed_still_closed_reports_a_delivered_unverified_failure() {
+            let failure = after_delivery(still_closed_failure());
             assert_eq!(
-                unobserved_delivery(Some(false), true)
-                    .expect_err("known opposite state")
-                    .disposition,
+                failure.disposition,
                 agent_desktop_core::DeliverySemantics::delivered_unverified()
             );
             assert_eq!(
-                unobserved_delivery(None, true).expect("unreadable state after delivery"),
-                DeliveryOutcome::Delivered(DeliveryObservation::Unverified)
-            );
-            assert_eq!(
-                stop_if_delivered(
-                    unobserved_delivery(None, true).expect("unreadable state after delivery")
-                ),
+                stop_if_delivered(DeliveryOutcome::Delivered(DeliveryObservation::Unverified)),
                 Some(DeliveryOutcome::Delivered(DeliveryObservation::Unverified))
             );
         }

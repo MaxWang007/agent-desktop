@@ -47,7 +47,7 @@ pub(crate) fn read_node(
         return Err(permission_error("attributes"));
     }
     let raw_role = read.attrs.role.as_deref();
-    let token = crate::tree::resolve::retained::capture(element)
+    let token = crate::tree::resolve::retained::capture(element, deadline)
         .ok()
         .flatten();
     let grid_cell = (requirements.identifiers

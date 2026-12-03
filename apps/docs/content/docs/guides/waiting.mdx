@@ -55,7 +55,9 @@ agent-desktop wait --window "Save As" --app gedit --timeout 10000
 agent-desktop wait --text "Save" --app gedit --timeout 10000
 ```
 
-`--window` matches a title that contains your text. If an app has a document and a dialog open, `wait --text` returns `AMBIGUOUS_TARGET` before it checks any text; wait for the dialog by title with `--window`, then read it with `snapshot --surface sheet` or `--window-id`.
+`--window` matches a title that contains your text. If an app has a document and a dialog open, `wait --text` returns `AMBIGUOUS_TARGET` before it checks any text. Name the window with `--window-id` from `list-windows`: `wait --text TEXT --window-id ID` reads only that window.
+
+With two running copies of one app, `--window-id ID` also picks the copy for `wait --surface`, `wait --menu`, `wait --menu-closed`, `list-surfaces --window-id ID` and `close-app APP --window-id ID`. Without it these commands return `AMBIGUOUS_TARGET`. Any other `wait` mode refuses `--window-id`.
 
 ## Wait for an event your action causes
 

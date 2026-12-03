@@ -104,7 +104,7 @@ pub(crate) fn validate_pointer_receiver(
                     "hit_test": hit,
                     "physical_delivery_started": false,
                 }))
-                .with_suggestion("Expose readable, unobstructed target geometry and retry")
+                .with_suggestion("A pointer click on this element cannot be confirmed, and retrying does not change that. Use an action the element advertises (see available_actions in a fresh snapshot), or report the limitation to the user")
                 .with_disposition(DeliverySemantics::not_delivered()),
         ),
     }

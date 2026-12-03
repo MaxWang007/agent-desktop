@@ -1,5 +1,6 @@
 pub(crate) mod absence;
 pub(super) mod attributes;
+pub(crate) mod cell_place;
 pub(crate) mod failure;
 pub(super) mod field;
 pub(crate) mod grid_read;

@@ -5,9 +5,9 @@ use serde_json::json;
 
 use super::anchor::Anchor;
 use super::identity::ShellRoot;
-use super::light::{Detail, Light, LiveNodes, Nodes};
+use super::light::{Light, LiveNodes, Nodes};
 use super::located::Located;
-use super::search::{Visit, walk};
+use super::search::{Visit, walk, walk_showing};
 use crate::system::SharedBus;
 use crate::tree::AtspiElement;
 use crate::tree::vocabulary::role_numbers::{LABEL, PUSH_BUTTON, TOGGLE_BUTTON};
@@ -59,7 +59,7 @@ fn locate_in<N: Nodes>(
             });
         }
         Anchor::Landmark(Landmark::MessageList) => {
-            let walked = walk(nodes, &start, deadline, Detail::Structure, &|_| false)?;
+            let walked = walk_showing(nodes, &start, deadline)?;
             (
                 read_in_full(nodes, lists(&walked.visits))?,
                 walked.complete,
@@ -67,9 +67,7 @@ fn locate_in<N: Nodes>(
             )
         }
         Anchor::Landmark(Landmark::DateMenu) => {
-            let walked = walk(nodes, &start, deadline, Detail::Full, &|light| {
-                !light.showing
-            })?;
+            let walked = walk(nodes, &start, deadline, &|light| !light.showing)?;
             (
                 date_menus(&walked.visits),
                 walked.complete,

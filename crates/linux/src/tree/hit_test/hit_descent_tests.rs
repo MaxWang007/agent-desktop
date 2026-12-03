@@ -140,6 +140,7 @@ fn landings_match_verified_ancestry_and_geometry() {
                 width: 50,
                 height: 50,
             }),
+            ..Described::default()
         },
     );
     let located = run(&mut nodes);
@@ -345,4 +346,45 @@ fn a_grouping_node_off_the_branch_at_a_deeper_level_does_not_bridge_the_walk() {
     let bridged = require_unambiguous_branch(&mut nodes, &probe, deadline())
         .expect("the branch is unambiguous");
     assert!(!bridged);
+}
+
+#[test]
+fn a_grouping_node_that_is_not_showing_holds_nothing_the_pointer_reaches() {
+    let mut nodes = FakeNodes::default();
+    nodes
+        .parent("/pane", "/frame")
+        .parent("/target", "/pane")
+        .parent("/hidden", "/frame")
+        .parent("/header", "/hidden");
+    described_at(&mut nodes, "/pane", 0, 0, 100, 100);
+    described_at(&mut nodes, "/target", 0, 0, 100, 100);
+    described_at(&mut nodes, "/header", 5, 5, 50, 20);
+    nodes.described.insert(
+        "/hidden".to_owned(),
+        Described {
+            window_extents: Some(Extents {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            }),
+            not_showing: true,
+            ..Described::default()
+        },
+    );
+    let frame = el("/frame");
+    let target = el("/target");
+    let probe = Probe {
+        target: &target,
+        frame: &frame,
+        window_point: (10, 10),
+    };
+    let skipped = require_unambiguous_branch(&mut nodes, &probe, deadline())
+        .expect("a hidden grouping node does not overlap the branch");
+    assert!(!skipped);
+
+    nodes.described.get_mut("/hidden").unwrap().not_showing = false;
+    let shown = require_unambiguous_branch(&mut nodes, &probe, deadline())
+        .expect_err("a showing grouping node still stands in for its children");
+    assert_eq!(shown.details.unwrap()["reason"], "sibling_overlap");
 }

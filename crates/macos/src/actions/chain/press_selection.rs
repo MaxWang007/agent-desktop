@@ -11,14 +11,18 @@ use crate::actions::DeliveryTracker;
 /// reporting a success the caller cannot see. The press stays on record when
 /// that write sends nothing or cannot be verified. An element that publishes
 /// no selection at all is unchanged: absence of evidence ends the chain with
-/// the unverified press.
+/// the unverified press. A target that was already selected before the press
+/// proves nothing by being selected after it, so its press stays unverified.
 pub(crate) fn press_then_select(
+    selected_before: Option<bool>,
     press: impl FnOnce() -> Result<DeliveryOutcome, AdapterError>,
     read_selection: impl FnOnce() -> Option<bool>,
     select_within_container: impl FnOnce() -> Result<DeliveryOutcome, AdapterError>,
 ) -> Result<DeliveryOutcome, AdapterError> {
     let pressed = press()?;
-    if pressed != DeliveryOutcome::Delivered(DeliveryObservation::Unverified) {
+    if pressed != DeliveryOutcome::Delivered(DeliveryObservation::Unverified)
+        || selected_before == Some(true)
+    {
         return Ok(pressed);
     }
     match read_selection() {
@@ -44,10 +48,26 @@ mod imp {
         deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
         super::press_then_select(
+            selected_now(element, deadline),
             || crate::actions::ax_helpers::perform_observed_action(element, "AXPress", deadline),
             || selection_after_press(element, deadline),
             || crate::actions::select::container_select::select_within_container(element, deadline),
         )
+    }
+
+    fn selected_now(element: &AXElement, deadline: Deadline) -> Option<bool> {
+        if !crate::actions::select::container_select::element_activates_by_selection(
+            element, deadline,
+        ) {
+            return None;
+        }
+        crate::tree::properties::attributes::copy_bool_attr_result(
+            element,
+            crate::actions::select::container_select::SELECTED,
+            deadline,
+        )
+        .ok()
+        .flatten()
     }
 
     /// A selection appears a moment after the press that caused it. Reading it

@@ -189,3 +189,44 @@ fn a_read_value_reports_no_oversize() {
         None
     );
 }
+
+/// The value readers settle a `TextPattern` control's document text, so a
+/// document that cannot be read leaves the value unread and the gate refuses
+/// the bundle. The bounds, state and action readers never settle it, which is
+/// what keeps them complete: their value slot keeps the property read's own
+/// `Absent` answer instead of the settled `Unknown` that only the value slot
+/// needs to report.
+#[test]
+fn only_the_value_read_settles_a_failed_document_and_that_is_what_the_gate_refuses() {
+    use crate::tree::document_text::settle_document_text;
+    use crate::tree::properties::PropertyValue;
+
+    let text_pattern_control = || {
+        ElementProperties::from_reads(vec![
+            (TreeProperty::Value, PropertyOutcome::Absent),
+            (
+                TreeProperty::ValueAvailable,
+                PropertyOutcome::Known(PropertyValue::Flag(false)),
+            ),
+            (
+                TreeProperty::TextAvailable,
+                PropertyOutcome::Known(PropertyValue::Flag(true)),
+            ),
+        ])
+    };
+    let mut properties = text_pattern_control();
+    assert_eq!(
+        gate_live_evidence(&properties, &complete_evidence()).ok(),
+        Some(None),
+        "a read that never asks for the document is not missing value evidence"
+    );
+
+    settle_document_text(&mut properties, None);
+    assert_eq!(
+        properties.get(TreeProperty::Value),
+        PropertyOutcome::Unknown
+    );
+    let error = gate_live_evidence(&properties, &unread_value_evidence())
+        .expect_err("a document the value read could not read is missing evidence");
+    assert_eq!(error.code, ErrorCode::AppUnresponsive);
+}

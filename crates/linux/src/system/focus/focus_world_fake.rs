@@ -12,7 +12,7 @@ use crate::system::x11::twin_tie::Twins;
 use crate::system::x11::window::desktop_placement::DesktopPlacement;
 use crate::system::x11::window::window_flags::WindowFlags;
 use crate::system::x11::window::window_kind::WindowKind;
-use crate::system::x11::{FrameExtents, X11Client};
+use crate::system::x11::{FrameExtents, FrameFacts, X11Client};
 
 pub(super) const CLIENT: u32 = 0x0040_0003;
 pub(super) const OTHER: u32 = 0x0060_0001;
@@ -55,6 +55,7 @@ pub(super) struct World {
     pub(super) menu_open: bool,
     pub(super) app_frame_active: bool,
     pub(super) twins: Option<Twins>,
+    pub(super) frame_facts: Option<FrameFacts>,
 }
 
 pub(super) fn facts() -> ProcessFacts {
@@ -115,6 +116,7 @@ impl World {
             menu_open: false,
             app_frame_active: false,
             twins: None,
+            frame_facts: None,
         }
     }
 
@@ -138,6 +140,10 @@ impl ClientWorld for World {
 
     fn twins(&self, _win: &WindowInfo) -> Option<Twins> {
         self.twins.clone()
+    }
+
+    fn frame_facts(&self, _win: &WindowInfo) -> Option<FrameFacts> {
+        self.frame_facts.clone()
     }
 }
 

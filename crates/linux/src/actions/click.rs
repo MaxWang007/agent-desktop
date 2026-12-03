@@ -161,6 +161,22 @@ fn click_selects_through_parent(
     role == Some(TABLE_CELL) && selectable == Some(true) && !own_verb
 }
 
+/// Whether a node carries a click verb that means a click. `activate` on a
+/// table cell is the row activation (the double click or Enter), never the
+/// selecting click, so for a table cell it does not count.
+fn carries_click_verb(role: Option<u32>, names: &[String]) -> bool {
+    let verbs = click_verbs(role);
+    if role == Some(TABLE_CELL) {
+        let clicking: Vec<&str> = verbs
+            .iter()
+            .copied()
+            .filter(|verb| *verb != "activate")
+            .collect();
+        return resolve_verb(names, &clicking).is_some();
+    }
+    resolve_verb(names, verbs).is_some()
+}
+
 fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, AdapterError> {
     let view = target.view()?;
     if matches!(action, Action::Click)
@@ -198,11 +214,14 @@ fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, Adapte
     if matches!(action, Action::Click) && !own_verb && toggles_in_place(view.role(), names) {
         return toggle_reporting(target, None, true);
     }
-    if matches!(action, Action::Click)
-        && click_selects_through_parent(view.role(), own_verb, view.state(SELECTABLE))
-        && let Some(result) = super::select::select_parent::select_by_parent(target, &view)?
+    let click_verb = matches!(action, Action::Click) && carries_click_verb(view.role(), names);
+    if click_selects_through_parent(view.role(), click_verb, view.state(SELECTABLE))
+        && matches!(action, Action::Click)
     {
-        return Ok(result);
+        return match super::select::select_parent::select_by_parent(target, &view)? {
+            Some(result) => Ok(result),
+            None => Err(no_semantic_verb(action)),
+        };
     }
     let inner = if own_verb || !opens_popup(&view) {
         None

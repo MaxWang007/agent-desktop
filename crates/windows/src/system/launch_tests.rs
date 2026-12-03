@@ -15,20 +15,7 @@ mod live;
 
 #[test]
 fn ambiguous_launch_target_suggestion_names_pids_instead_of_a_ref_retry() {
-    let matches = vec![
-        ProcessRow {
-            pid: ProcessId::from(111),
-            parent: ProcessId::from(1),
-            name: "Cursor.exe".into(),
-        },
-        ProcessRow {
-            pid: ProcessId::from(222),
-            parent: ProcessId::from(1),
-            name: "Cursor.exe".into(),
-        },
-    ];
-
-    let error = ambiguous_apps(&matches);
+    let error = ambiguous_apps(&[ProcessId::from(111), ProcessId::from(222)]);
 
     assert_eq!(error.code, ErrorCode::AmbiguousTarget);
     let suggestion = error
@@ -50,21 +37,8 @@ fn ambiguous_launch_target_suggestion_names_pids_instead_of_a_ref_retry() {
 /// candidate pids travel in `details` so the caller can pick one by pid.
 #[test]
 fn shared_ambiguous_target_pins_the_windows_envelope() {
-    let matches = vec![
-        ProcessRow {
-            pid: ProcessId::from(10),
-            parent: ProcessId::from(1),
-            name: "Cursor.exe".into(),
-        },
-        ProcessRow {
-            pid: ProcessId::from(11),
-            parent: ProcessId::from(1),
-            name: "Cursor.exe".into(),
-        },
-    ];
-
     let wire = serde_json::to_value(ErrorPayload::from_app_error(&AppError::from(
-        ambiguous_apps(&matches),
+        ambiguous_apps(&[ProcessId::from(10), ProcessId::from(11)]),
     )))
     .expect("ErrorPayload serializes");
 

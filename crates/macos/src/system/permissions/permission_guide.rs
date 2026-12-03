@@ -35,7 +35,7 @@ pub(crate) fn start() -> Result<&'static str, AdapterError> {
             );
         }
     };
-    let executable = std::env::current_exe().map_err(|error| {
+    let executable = guide_executable().map_err(|error| {
         AdapterError::internal("Could not locate the agent-desktop executable")
             .with_platform_detail(error.to_string())
     })?;
@@ -81,6 +81,16 @@ fn run_child(steps: &str) -> bool {
         return false;
     }
     unsafe { agent_desktop_permission_guide_run(steps, host.as_ptr(), granted) == 0 }
+}
+
+/// The real executable, never an npm symlink: TCC records a grant against
+/// the file it resolves to, so a symlink path in the list never matches.
+fn guide_executable() -> std::io::Result<PathBuf> {
+    resolve_executable(&std::env::current_exe()?)
+}
+
+fn resolve_executable(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path)
 }
 
 /// Each poll runs in a fresh process, because a long-lived process keeps the

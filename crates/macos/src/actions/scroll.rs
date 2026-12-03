@@ -5,6 +5,7 @@ use agent_desktop_core::{
 use crate::tree::AXElement;
 
 const MAX_SCROLL_AMOUNT: u32 = 1_000;
+const CONTENT_TOLERANCE: f64 = 0.5;
 
 /// Headless scroll moves a scroll bar and never performs the page actions an
 /// `AXScrollArea` advertises: in Finder and in a System Settings pane,
@@ -31,8 +32,10 @@ pub(crate) fn ax_scroll(
         if perform_repeated_action(&bar, increment_action, amount, deadline)? {
             return Ok((StepMechanism::SemanticApi, false));
         }
-        if try_value_shift(&bar, direction, amount, deadline)? {
-            return Ok((StepMechanism::SemanticApi, true));
+        match try_value_shift(&bar, target, direction, amount, deadline)? {
+            ShiftOutcome::ContentMoved => return Ok((StepMechanism::SemanticApi, true)),
+            ShiftOutcome::ContentUnconfirmed => return Ok((StepMechanism::SemanticApi, false)),
+            ShiftOutcome::NotApplied => {}
         }
         if try_sub_elements(&bar, direction, amount, deadline)? {
             return Ok((StepMechanism::SemanticApi, false));
@@ -130,50 +133,82 @@ fn partial_scroll_error(
     .with_suggestion("Inspect the current scroll position before deciding whether to retry.")
 }
 
+#[derive(Debug)]
+enum ShiftOutcome {
+    NotApplied,
+    ContentMoved,
+    ContentUnconfirmed,
+}
+
 fn try_value_shift(
     bar: &AXElement,
+    scroll_target: &AXElement,
     direction: &Direction,
     amount: u32,
     deadline: Deadline,
-) -> Result<bool, AdapterError> {
+) -> Result<ShiftOutcome, AdapterError> {
     use core_foundation::{base::TCFType, number::CFNumber, string::CFString};
 
-    let Some(current) = crate::actions::scroll_read::number(bar, "AXValue", deadline)? else {
-        return Ok(false);
+    apply_value_shift(
+        direction,
+        amount,
+        || crate::actions::scroll_read::number(bar, "AXValue", deadline),
+        || crate::actions::scroll_read::content_origin(scroll_target, deadline),
+        |next| {
+            prepare(bar, deadline)?;
+            let value = CFNumber::from(next as f32);
+            let attribute = CFString::new("AXValue");
+            let error = crate::tree::properties::ax_ipc::set_attribute_value(
+                bar,
+                attribute.as_concrete_TypeRef(),
+                value.as_CFTypeRef(),
+                deadline,
+            )?;
+            let result = crate::actions::ax_mutation::classify_result(
+                bar,
+                "AXValue",
+                "AXUIElementSetAttributeValue",
+                error,
+            );
+            ensure_budget(deadline, result.as_ref().is_ok_and(|delivered| *delivered))?;
+            result
+        },
+    )
+}
+
+fn apply_value_shift(
+    direction: &Direction,
+    amount: u32,
+    read_value: impl Fn() -> Result<Option<f64>, AdapterError>,
+    mut read_content: impl FnMut() -> Result<Option<agent_desktop_core::Point>, AdapterError>,
+    mut write_value: impl FnMut(f64) -> Result<bool, AdapterError>,
+) -> Result<ShiftOutcome, AdapterError> {
+    let Some(current) = read_value()? else {
+        return Ok(ShiftOutcome::NotApplied);
     };
     let next = shifted_value(current, direction, amount);
     if (next - current).abs() <= f64::EPSILON {
-        return Ok(false);
+        return Ok(ShiftOutcome::NotApplied);
     }
-    prepare(bar, deadline)?;
-    let value = CFNumber::from(next as f32);
-    let attribute = CFString::new("AXValue");
-    let error = crate::tree::properties::ax_ipc::set_attribute_value(
-        bar,
-        attribute.as_concrete_TypeRef(),
-        value.as_CFTypeRef(),
-        deadline,
-    )?;
-    let result = crate::actions::ax_mutation::classify_result(
-        bar,
-        "AXValue",
-        "AXUIElementSetAttributeValue",
-        error,
-    );
-    ensure_budget(deadline, result.as_ref().is_ok_and(|delivered| *delivered))?;
-    if !result? {
-        return Ok(false);
+    let content_before = read_content().ok().flatten();
+    if !write_value(next)? {
+        return Ok(ShiftOutcome::NotApplied);
     }
-    let observed = crate::actions::scroll_read::number(bar, "AXValue", deadline)
+    let observed = read_value()
         .map_err(value_write_unverified)?
         .ok_or_else(|| value_write_unverified(missing_value_after_write()))?;
-    if value_shift_verified(current, observed, direction) {
-        return Ok(true);
+    if !value_shift_verified(current, observed, direction) {
+        return Err(value_write_unverified(AdapterError::new(
+            ErrorCode::ActionFailed,
+            "Scrollbar AXValue write completed without the requested movement",
+        )));
     }
-    Err(value_write_unverified(AdapterError::new(
-        ErrorCode::ActionFailed,
-        "Scrollbar AXValue write completed without the requested movement",
-    )))
+    let content_after = read_content().map_err(value_write_unverified)?;
+    match content_moved(content_before, content_after) {
+        Some(true) => Ok(ShiftOutcome::ContentMoved),
+        Some(false) => Err(content_unmoved()),
+        None => Ok(ShiftOutcome::ContentUnconfirmed),
+    }
 }
 
 fn shifted_value(current: f64, direction: &Direction, amount: u32) -> f64 {
@@ -189,6 +224,27 @@ fn value_shift_verified(current: f64, observed: f64, direction: &Direction) -> b
         Direction::Down | Direction::Right => observed > current + f64::EPSILON,
         Direction::Up | Direction::Left => observed < current - f64::EPSILON,
     }
+}
+
+fn content_moved(
+    before: Option<agent_desktop_core::Point>,
+    after: Option<agent_desktop_core::Point>,
+) -> Option<bool> {
+    let (before, after) = (before?, after?);
+    Some(
+        (after.x - before.x).abs() > CONTENT_TOLERANCE
+            || (after.y - before.y).abs() > CONTENT_TOLERANCE,
+    )
+}
+
+fn content_unmoved() -> AdapterError {
+    value_write_unverified(
+        AdapterError::new(
+            ErrorCode::ActionFailed,
+            "Scrollbar AXValue changed but the scrolled content did not move",
+        )
+        .with_details(serde_json::json!({ "kind": "scroll_content_unmoved" })),
+    )
 }
 
 fn missing_value_after_write() -> AdapterError {

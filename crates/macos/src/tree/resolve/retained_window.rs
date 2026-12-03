@@ -25,16 +25,56 @@ pub(super) fn owning_window_is_live(
     let pid = crate::system::process::process_identity::to_pid_t(entry.process.pid)?;
     let application = crate::tree::properties::element::element_for_pid(pid);
     let container = read_or_dead(element, "AXWindow", deadline)?;
-    let windows = super::resolve_ax_read::read_array(&application, "AXWindows", deadline)?
-        .unwrap_or_default();
-    let is_open = |candidate: &AXElement| {
+    let windows = crate::tree::application_windows::read(&application, deadline)?;
+    let parent = |node: &AXElement| read_or_dead(node, "AXParent", deadline);
+    let is_open = |windows: &[AXElement], candidate: &AXElement| {
         windows
             .iter()
             .any(|window| crate::tree::properties::capabilities::same_element(window, candidate))
     };
-    reaches_open_window(element, container, is_open, |node| {
-        read_or_dead(node, "AXParent", deadline)
-    })
+    let number = super::resolve_roots::source_window_number(entry);
+    open_after_stages(
+        windows,
+        |windows| reaches_open_window(element, container.clone(), |c| is_open(windows, c), parent),
+        [
+            &mut |listed: &[AXElement]| {
+                crate::tree::application_windows::read_current(&application, listed, deadline)
+            },
+            &mut |_: &[AXElement]| {
+                Ok(number
+                    .map(|number| crate::tree::off_space_windows::recover(pid, &[number], deadline))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(_, window)| window)
+                    .collect())
+            },
+        ],
+    )
+}
+
+type WindowStage<'a, T> = &'a mut dyn FnMut(&[T]) -> Result<Vec<T>, AdapterError>;
+
+/// Checks the listed windows, then adds the windows of each later stage and
+/// checks again, so a window found only by a later stage still counts as open.
+fn open_after_stages<T>(
+    mut windows: Vec<T>,
+    mut check: impl FnMut(&[T]) -> Result<bool, AdapterError>,
+    stages: [WindowStage<'_, T>; 2],
+) -> Result<bool, AdapterError> {
+    if check(&windows)? {
+        return Ok(true);
+    }
+    for stage in stages {
+        let more = stage(&windows)?;
+        if more.is_empty() {
+            continue;
+        }
+        windows.extend(more);
+        if check(&windows)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Walks from the element's window container (or the element itself when it

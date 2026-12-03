@@ -11,6 +11,7 @@ pub struct ObservedNode {
     pub(crate) completeness: ObservationCompleteness,
     pub(crate) children_count: Option<u32>,
     pub(crate) ref_id: Option<String>,
+    pub(crate) native_id_is_positional: bool,
 }
 
 impl ObservedNode {

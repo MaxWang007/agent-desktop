@@ -7,7 +7,7 @@ use super::frame_identity;
 use super::listing_retry::retry_transient_window_race;
 use super::window_enum::{EnumeratedWindow, enumerate_top_level};
 use super::window_identity::WindowIdentityEvidence;
-use crate::system::process_identity;
+use crate::system::{process_identity, process_table_scope};
 
 /// The filter the A16-1 census justifies: a window an agent means is
 /// visible, has a non-zero rect, is not cloaked by the shell, and is not a
@@ -85,7 +85,7 @@ pub(crate) fn list_windows_live(
     deadline: Deadline,
 ) -> Result<Vec<WindowInfo>, AdapterError> {
     retry_transient_window_race(deadline, is_window_identity_race, || {
-        list_windows_live_once(filter, deadline)
+        process_table_scope::within_listing(|| list_windows_live_once(filter, deadline))
     })
 }
 

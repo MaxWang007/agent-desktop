@@ -224,7 +224,7 @@ pub(crate) fn give_back(window: &FrontWindow) -> Result<(), AdapterError> {
     if !crate::system::focus::is_frontmost(identity, deadline)? {
         make_frontmost(pid, deadline)?;
     }
-    let element = super::window_resolve::ax_window_element_for_number(pid, number, None, deadline)?
+    let element = super::window_resolve::ax_window_element_for_number(pid, number, deadline)?
         .ok_or_else(|| AdapterError::stale_ref_because("The user's window has closed"))?;
     super::window_ops::raise_window(&element, deadline)
 }

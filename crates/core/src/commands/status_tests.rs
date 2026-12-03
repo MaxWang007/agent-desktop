@@ -27,18 +27,38 @@ impl SystemOps for DeniedAdapter {
     }
 }
 
-#[test]
-fn status_uses_precomputed_permission_report() {
-    let _guard = crate::refs::refs_test_support::HomeGuard::new();
-    let report = PermissionReport {
+struct LockedAdapter;
+
+impl ObservationOps for LockedAdapter {
+    fn session_availability(&self) -> Option<crate::SessionAvailability> {
+        Some(crate::SessionAvailability::ScreenLocked)
+    }
+}
+
+impl ActionOps for LockedAdapter {}
+
+impl InputOps for LockedAdapter {}
+
+impl SystemOps for LockedAdapter {}
+
+fn granted_report() -> PermissionReport {
+    PermissionReport {
         accessibility: PermissionState::Granted,
         screen_recording: PermissionState::Granted,
         automation: PermissionState::NotRequired,
-    };
+    }
+}
 
-    let value =
-        execute_with_report_with_context(&DeniedAdapter, &report, &CommandContext::default())
-            .unwrap();
+#[test]
+fn status_uses_precomputed_permission_report() {
+    let _guard = crate::refs::refs_test_support::HomeGuard::new();
+
+    let value = execute_with_report_with_context(
+        &DeniedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
     let permissions = value.get("permissions").unwrap();
 
     assert_eq!(permissions["accessibility"]["state"], "granted");
@@ -59,13 +79,9 @@ fn status_reports_tracing_false_when_writer_failed() {
         .join("agent-desktop-status-nodir")
         .join("trace.jsonl");
     let context = CommandContext::new(Some(session.id), Some(unopenable), false).unwrap();
-    let report = PermissionReport {
-        accessibility: PermissionState::Granted,
-        screen_recording: PermissionState::Granted,
-        automation: PermissionState::NotRequired,
-    };
 
-    let value = execute_with_report_with_context(&DeniedAdapter, &report, &context).unwrap();
+    let value =
+        execute_with_report_with_context(&DeniedAdapter, &granted_report(), &context).unwrap();
 
     assert_eq!(
         value["tracing"], false,
@@ -76,15 +92,13 @@ fn status_reports_tracing_false_when_writer_failed() {
 #[test]
 fn status_reports_resolved_state_root_verbatim() {
     let guard = crate::refs::refs_test_support::HomeGuard::new();
-    let report = PermissionReport {
-        accessibility: PermissionState::Granted,
-        screen_recording: PermissionState::Granted,
-        automation: PermissionState::NotRequired,
-    };
 
-    let value =
-        execute_with_report_with_context(&DeniedAdapter, &report, &CommandContext::default())
-            .unwrap();
+    let value = execute_with_report_with_context(
+        &DeniedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
 
     let expected = guard.path().join(".agent-desktop");
     assert_eq!(value["state_root"], expected.to_string_lossy().as_ref());
@@ -104,11 +118,7 @@ fn status_reports_state_root_privacy_from_the_installed_private_file_check() {
     }
     let guard = crate::refs::refs_test_support::HomeGuard::new();
     let root = guard.path().join(".agent-desktop");
-    let report = PermissionReport {
-        accessibility: PermissionState::Granted,
-        screen_recording: PermissionState::Granted,
-        automation: PermissionState::NotRequired,
-    };
+    let report = granted_report();
     let status = || {
         execute_with_report_with_context(&DeniedAdapter, &report, &CommandContext::default())
             .unwrap()
@@ -140,13 +150,69 @@ fn status_surfaces_artifacts_mode_for_active_session() {
     })
     .unwrap();
     let context = CommandContext::new(Some(session.id.clone()), None, false).unwrap();
-    let report = PermissionReport {
-        accessibility: PermissionState::Granted,
-        screen_recording: PermissionState::Granted,
-        automation: PermissionState::NotRequired,
-    };
 
-    let value = execute_with_report_with_context(&DeniedAdapter, &report, &context).unwrap();
+    let value =
+        execute_with_report_with_context(&DeniedAdapter, &granted_report(), &context).unwrap();
 
     assert_eq!(value["artifacts"], "full");
+}
+
+#[test]
+fn status_reports_null_snapshot_fields_when_the_latest_snapshot_was_deleted() {
+    let _guard = crate::refs::refs_test_support::HomeGuard::new();
+    let store = RefStore::new().unwrap();
+    let id = store.save_new_snapshot(&crate::RefMap::new()).unwrap();
+    std::fs::remove_dir_all(store.base_dir().join("snapshots").join(&id)).unwrap();
+
+    let value = execute_with_report_with_context(
+        &DeniedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
+
+    assert!(value["snapshot_id"].is_null());
+    assert!(value["ref_count"].is_null());
+}
+
+#[test]
+fn status_surfaces_a_corrupt_latest_snapshot_instead_of_hiding_it() {
+    let _guard = crate::refs::refs_test_support::HomeGuard::new();
+    let store = RefStore::new().unwrap();
+    let id = store.save_new_snapshot(&crate::RefMap::new()).unwrap();
+    let file = store
+        .base_dir()
+        .join("snapshots")
+        .join(&id)
+        .join("refmap.json");
+    std::fs::write(file, b"{ not json").unwrap();
+
+    let result = execute_with_report_with_context(
+        &DeniedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    );
+
+    assert!(result.is_err());
+}
+
+#[test]
+fn status_names_the_session_state_only_when_the_platform_reports_one() {
+    let _guard = crate::refs::refs_test_support::HomeGuard::new();
+
+    let locked = execute_with_report_with_context(
+        &LockedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
+    let silent = execute_with_report_with_context(
+        &DeniedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
+
+    assert_eq!(locked["session"]["state"], "screen_locked");
+    assert!(silent.get("session").is_none());
 }

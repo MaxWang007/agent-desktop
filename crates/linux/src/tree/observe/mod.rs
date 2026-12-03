@@ -266,7 +266,7 @@ fn observe_decorated(
     decorate: &mut dyn Decorate,
     read_displays: impl FnOnce() -> Option<Vec<super::Extents>>,
 ) -> Result<ObservedTree, AdapterError> {
-    let request = (*request).validate()?;
+    let request = request.clone().validate()?;
     if let ObservationRoot::Window(window) = &root {
         require_surface(request.surface)?;
         if (host.stopped)(window.pid.get()) {

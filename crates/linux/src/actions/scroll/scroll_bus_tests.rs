@@ -194,6 +194,7 @@ fn clipped_viewport_refuses_recovery_but_unknown_placement_does_not() {
             hidden: false,
             client_origin: (0, 0),
             shadow: (0, 0, 0, 0),
+            scale: 1,
         }),
         displays: Some(vec![crate::tree::Extents {
             x: 0,
@@ -214,4 +215,38 @@ fn clipped_viewport_refuses_recovery_but_unknown_placement_does_not() {
     placed.x11 = None;
     assert!(!viewport_clipped(&placed));
     assert!(!viewport_clipped(&Placement::default()));
+}
+
+#[test]
+fn a_viewport_is_measured_in_physical_pixels_on_a_scaled_window() {
+    use super::super::scroll_plan::viewport_clipped;
+    use crate::system::x11::window::window_x11_state::WindowX11State;
+    use crate::tree::placement::Placement;
+    let mut placed = Placement {
+        container: Some(crate::tree::Extents {
+            x: 0,
+            y: 300,
+            width: 600,
+            height: 100,
+        }),
+        x11: Some(WindowX11State {
+            client_id: 1,
+            hidden: false,
+            client_origin: (0, 0),
+            shadow: (0, 0, 0, 0),
+            scale: 1,
+        }),
+        displays: Some(vec![crate::tree::Extents {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 800,
+        }]),
+        ..Placement::default()
+    };
+    assert!(!viewport_clipped(&placed));
+    placed.x11.as_mut().unwrap().scale = 2;
+    assert!(!viewport_clipped(&placed));
+    placed.container.as_mut().unwrap().y = 350;
+    assert!(viewport_clipped(&placed));
 }

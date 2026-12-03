@@ -34,6 +34,15 @@ pub(crate) async fn read_extents_async(
         }
         _ => return Ok(None),
     }
+    read_component_extents_async(connection, element, coordinates).await
+}
+
+/// One `GetExtents` on an element already known to advertise `Component`.
+pub(crate) async fn read_component_extents_async(
+    connection: &Connection,
+    element: &AtspiElement,
+    coordinates: u32,
+) -> Result<Option<Extents>, AdapterError> {
     let reply = match call(
         connection,
         element,

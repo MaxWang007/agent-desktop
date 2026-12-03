@@ -5,7 +5,7 @@ mod evidence;
 pub(crate) mod foreground;
 mod gates;
 mod hit_test_evidence;
-mod live;
+pub(crate) mod live;
 mod occluder;
 mod pointer_delivery;
 pub(crate) mod pointer_timeout;

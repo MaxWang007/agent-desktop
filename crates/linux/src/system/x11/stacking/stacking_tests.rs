@@ -226,6 +226,7 @@ fn the_one_client_of_a_window_gives_its_state() {
             hidden: true,
             client_origin: (120, 80),
             shadow: (0, 0, 0, 0),
+            scale: 1,
         })
     );
 }
@@ -276,4 +277,32 @@ fn a_tie_nothing_breaks_stays_tied_and_reads_no_stacking() {
         );
         assert_eq!(source.reads.load(Ordering::SeqCst), 0);
     }
+}
+
+#[test]
+fn the_client_state_carries_the_scale_its_size_shows_over_the_frame_size() {
+    let source = Fixed {
+        clients: ready(vec![client(5, 10, "Doc")]),
+        stack: snapshot(vec![window(5, false, 120, 80)]),
+        reads: AtomicU32::new(0),
+    };
+    let scale_for = |frame_width, frame_height, global_position| {
+        let mut frame = facts(10, "Doc");
+        frame.global_position = global_position;
+        frame.extents = Some(Extents {
+            x: 0,
+            y: 0,
+            width: frame_width,
+            height: frame_height,
+        });
+        match state_of(&source, deadline(), &frame) {
+            FrameWindow::Client(state) => state.scale,
+            other => panic!("expected the client, got {other:?}"),
+        }
+    };
+    assert_eq!(scale_for(150, 100, false), 2);
+    assert_eq!(scale_for(100, 67, false), 3);
+    assert_eq!(scale_for(300, 200, false), 1);
+    assert_eq!(scale_for(200, 100, false), 1);
+    assert_eq!(scale_for(150, 100, true), 1);
 }

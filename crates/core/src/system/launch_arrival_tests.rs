@@ -13,8 +13,11 @@ fn a_started_launch_is_classified_by_who_owns_the_windows() {
         LaunchArrival::started(false, false),
         LaunchArrival::Forwarded
     );
-    assert!(LaunchArrival::Spawned.created());
-    assert!(!LaunchArrival::Appeared.created());
+    assert!(!LaunchArrival::Spawned.reused_running_instance());
+    assert!(!LaunchArrival::Appeared.reused_running_instance());
+    assert!(!LaunchArrival::Unobserved.reused_running_instance());
+    assert!(LaunchArrival::Attached.reused_running_instance());
+    assert!(LaunchArrival::Forwarded.reused_running_instance());
 }
 
 #[test]

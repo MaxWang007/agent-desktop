@@ -254,3 +254,16 @@ fn a_secure_range_control_withholds_its_numeric_value() {
         LocatorField::Known("42".into())
     );
 }
+
+#[test]
+fn a_range_control_with_a_blank_value_reports_its_number() {
+    let blank = || PropertyOutcome::Known(PropertyValue::Text(String::new()));
+    assert_eq!(
+        range_read(blank(), flag(true), real(50.0)),
+        LocatorField::Known("50".into())
+    );
+    assert_eq!(
+        range_read(blank(), flag(false), real(50.0)),
+        LocatorField::Known(String::new())
+    );
+}

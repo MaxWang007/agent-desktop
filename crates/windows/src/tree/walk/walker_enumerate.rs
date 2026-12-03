@@ -2,11 +2,10 @@ use agent_desktop_core::{AdapterError, Deadline, LocatorStats, ObservedSubtree};
 use serde_json::json;
 
 use super::walker::{NodeKey, TreeSource, WalkBudget};
-use crate::actions::click_container::{
-    AncestorFacts, extend_known_actions, is_click_candidate, walk_has_container_item,
-};
+use super::walker_axis::EnumerationAxis;
+use super::walker_observe::observe;
+use crate::actions::click_container::AncestorFacts;
 use crate::tree::automation::{UiaFailure, uia_failure_error};
-use crate::tree::properties::property_ids::TreeProperty;
 
 /// How long a boundary node's child-count-only read gets, independent of the
 /// walk's own deadline.
@@ -27,27 +26,6 @@ const BOUNDARY_COUNT_BUDGET: std::time::Duration = std::time::Duration::from_mil
 /// incompleteness for all of them, while the error list stays bounded so a
 /// trace segment cannot be flooded from a single walk.
 const MAX_REPORTED_FAILURES: usize = 8;
-
-/// Which of the two enumeration calls faulted.
-///
-/// Typed rather than a string: the two axes behave differently against a dead
-/// provider - descent surfaces `E_FAIL` while the sibling terminator is
-/// indistinguishable from end-of-list (A14-4) - so a reader of a trace segment
-/// needs to know which one this was, and a typo must not be able to change it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EnumerationAxis {
-    FirstChild,
-    NextSibling,
-}
-
-impl EnumerationAxis {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::FirstChild => "first_child",
-            Self::NextSibling => "next_sibling",
-        }
-    }
-}
 
 /// One node's child list as the enumeration loop found it.
 struct ChildRead<N> {
@@ -150,23 +128,10 @@ impl<'a, S: TreeSource> TreeWalk<'a, S> {
         raw_depth: u8,
     ) -> Option<ObservedSubtree> {
         self.note_visit(logical_depth, raw_depth);
-        let (properties, mut evidence, read_failures) = self.source.evidence(node);
-        let facts = AncestorFacts::of(&properties);
-        let passed = &self.ancestor_facts;
-        evidence.ref_evidence.available_actions = extend_known_actions(
-            std::mem::replace(
-                &mut evidence.ref_evidence.available_actions,
-                agent_desktop_core::LocatorField::Unknown,
-            ),
-            is_click_candidate(
-                properties.is_true(TreeProperty::GridItemAvailable),
-                &evidence.role,
-            ),
-            || walk_has_container_item(passed),
-        );
+        let mut seen = observe(self.source, node, &self.ancestor_facts);
         self.stats.reads.counts.observation_attempts += 1;
-        self.stats.reads.health.native_read_failures += read_failures;
-        let web_wrapper = self.source.is_web_wrapper(node, &properties);
+        self.stats.reads.health.native_read_failures += seen.read_failures;
+        let web_wrapper = self.source.is_web_wrapper(node, &seen.properties);
         if web_wrapper {
             self.stats.traversal.web_wrapper_nodes += 1;
         }
@@ -183,6 +148,21 @@ impl<'a, S: TreeSource> TreeWalk<'a, S> {
             self.budget.deadline
         };
         let read = self.read_children(node, raw_depth, read_deadline);
+        if !read.elements.is_empty() {
+            match self.source.refreshed(node) {
+                Ok(fresh) => {
+                    seen = observe(self.source, &fresh, &self.ancestor_facts);
+                    self.stats.reads.health.native_read_failures += seen.read_failures;
+                }
+                Err(failure) => {
+                    self.record(failure, EnumerationAxis::Refresh, raw_depth, 0);
+                    self.complete = false;
+                    return None;
+                }
+            }
+        }
+        let facts = seen.facts();
+        let evidence = seen.evidence;
         let truncated_by_raw_depth =
             raw_depth >= self.budget.max_raw_depth && !read.elements.is_empty();
         let at_boundary =

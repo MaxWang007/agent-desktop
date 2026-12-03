@@ -208,6 +208,17 @@ fn usable(rect: Option<Extents>) -> Option<Extents> {
     })
 }
 
+/// Whether the target has no position of its own while a sibling in the same
+/// scroll container does and the container's viewport is known: the toolkit
+/// places the rows it draws and leaves the others unplaced, so the target is
+/// out of view and the sibling says how far.
+fn placed_by_sibling<P: ScrollPort>(port: &mut P) -> Result<bool, AdapterError> {
+    let geometry = port.geometry()?;
+    Ok(usable(geometry.target).is_none()
+        && geometry.neighbour.is_some()
+        && usable(geometry.container).is_some())
+}
+
 /// Brings the target on screen by the rungs its toolkit answers to, judging
 /// each by looking at the target again and never by what a call returned. An
 /// element already on screen, or one whose position a pointer could not use,
@@ -224,13 +235,15 @@ pub(crate) fn drive<P: ScrollPort, W: Waiter>(
         if view.hidden {
             return Err(failure(Cause::TargetHidden, &[]));
         }
-        if !view.bounds_provable {
+        if view.bounds_provable {
+            if view.offscreen.is_none() {
+                return Err(failure(Cause::VisibilityUnknown, &[]));
+            }
+            return Ok(false);
+        }
+        if !placed_by_sibling(port)? {
             return Err(failure(Cause::BoundsNotProvable, &[]));
         }
-        if view.offscreen.is_none() {
-            return Err(failure(Cause::VisibilityUnknown, &[]));
-        }
-        return Ok(false);
     }
     let mut delivered = false;
     let toolkit = port.toolkit();

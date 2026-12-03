@@ -18,14 +18,14 @@ mod imp {
         name: &str,
         deadline: Deadline,
     ) -> Result<agent_desktop_core::DeliveryOutcome, AdapterError> {
-        use crate::actions::activation_effect;
+        use crate::actions::activation_sheet::ActivationState;
         use agent_desktop_core::DeliveryOutcome;
         use ax_mutation::PerformSignal;
 
         if advertises_action(el, name, deadline) == Some(false) {
             return Ok(DeliveryOutcome::NotDelivered);
         }
-        let before = activation_effect::focus_state(el, deadline);
+        let before = ActivationState::capture(el, name, deadline);
         let action = CFString::new(name);
         let error = crate::tree::properties::ax_ipc::perform_action(
             el,
@@ -40,7 +40,7 @@ mod imp {
                 return ax_mutation::settle_uninformative_perform(
                     name,
                     error,
-                    activation_effect::settled_change(&before, el, deadline),
+                    before.settled_change(el, deadline),
                 )
                 .map_err(|_| failure);
             }
@@ -49,14 +49,13 @@ mod imp {
         match signal {
             PerformSignal::ReportedUnsupported => Ok(DeliveryOutcome::NotDelivered),
             PerformSignal::ReportedDelivered => Ok(DeliveryOutcome::Delivered(
-                activation_effect::changed_now(&before, el, deadline)
+                before
+                    .changed_now(el, deadline)
                     .unwrap_or(agent_desktop_core::DeliveryObservation::Unverified),
             )),
-            PerformSignal::Uninformative => ax_mutation::settle_uninformative_perform(
-                name,
-                error,
-                activation_effect::settled_change(&before, el, deadline),
-            ),
+            PerformSignal::Uninformative => Ok(ax_mutation::unwitnessed_perform_outcome(
+                before.settled_change(el, deadline),
+            )),
         }
     }
 

@@ -6,8 +6,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::clipboard_helper_identity::HelperIdentity;
 use super::clipboard_helper_protocol as protocol;
+use super::clipboard_helper_stage::PreparedHelper;
 
 const CLEANUP_RESERVE: Duration = Duration::from_millis(100);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -16,7 +16,7 @@ pub(crate) fn run(
     command: &mut Command,
     input: &[u8],
     deadline: Deadline,
-    identity: Option<&HelperIdentity>,
+    identity: Option<&PreparedHelper>,
 ) -> Result<Vec<u8>, AdapterError> {
     let work_deadline = deadline.reserving(CLEANUP_RESERVE);
     if work_deadline.is_expired() {

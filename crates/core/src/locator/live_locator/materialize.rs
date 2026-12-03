@@ -94,7 +94,8 @@ pub(crate) fn ref_entry(
         .unwrap_or_else(|| "unknown".into());
     let window = node.evidence.ref_evidence.window_bounds.known().copied();
     let bounds = window.or_else(|| node.evidence.ref_evidence.bounds.known().copied());
-    let identifier = selected_identifier(&node.evidence, query.identity.native_id.as_deref());
+    let identifier = selected_identifier(&node.evidence, query.identity.native_id.as_deref())
+        .filter(|_| !node.native_id_is_positional);
     let mut entry = RefEntry {
         process: crate::RefProcess {
             pid: crate::ProcessId::new(0),

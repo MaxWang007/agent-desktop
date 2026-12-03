@@ -355,3 +355,10 @@ fn the_application_carrying_the_name_wins_over_one_that_aliases_it() {
 
     assert_eq!(app.pid, crate::ProcessId::new(43));
 }
+
+#[test]
+fn an_app_not_found_suggestion_names_a_step_that_finds_the_app() {
+    let error = select_unique_app(Vec::new(), "Ghost").unwrap_err();
+    let advice = error.suggestion().unwrap().to_owned();
+    assert!(advice.contains("Run list-apps"), "{advice}");
+}

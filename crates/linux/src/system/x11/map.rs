@@ -63,6 +63,37 @@ fn unnamed_client(frame: &FrameFacts, clients: &[X11Client]) -> ClientMatch {
     }
 }
 
+/// The client of a window whose title no client carries: the toolkit's
+/// accessible title can differ from the window manager's. Identity is the
+/// process and the place: the one same-process client at the window's global
+/// extents. A window with no accessible title, which names nothing a client
+/// could contradict, also takes the only same-process client. Several
+/// same-process clients that extents cannot tell apart stay a tie, never a
+/// guess, and a titled window with no place never takes a client by process.
+fn by_process(frame: &FrameFacts, clients: &[X11Client]) -> ClientMatch {
+    let same: Vec<&X11Client> = clients
+        .iter()
+        .filter(|client| client.pid == Some(frame.pid))
+        .collect();
+    if let (true, Some(extents)) = (frame.global_position, frame.extents) {
+        let placed: Vec<&&X11Client> = same
+            .iter()
+            .filter(|client| sits_at(client, extents))
+            .collect();
+        if let [only] = placed.as_slice() {
+            return ClientMatch::One(only.id);
+        }
+    }
+    if !frame.title.is_empty() {
+        return ClientMatch::NoClient;
+    }
+    match same.as_slice() {
+        [] => ClientMatch::NoClient,
+        [only] => ClientMatch::One(only.id),
+        _ => ClientMatch::Several(same.iter().map(|client| client.id).collect()),
+    }
+}
+
 /// The client of a window, by process id and title first. A tie is broken by
 /// the window's extents only when the toolkit reports them in screen
 /// coordinates: the accessibility rectangle then equals the client rectangle
@@ -83,9 +114,10 @@ pub(crate) fn match_client(frame: &FrameFacts, clients: &[X11Client]) -> ClientM
         .filter(|client| client.pid == Some(frame.pid) && client.title.matches(&frame.title))
         .collect();
     let [_, _, ..] = named.as_slice() else {
-        return named
-            .first()
-            .map_or(ClientMatch::NoClient, |client| ClientMatch::One(client.id));
+        return named.first().map_or_else(
+            || by_process(frame, clients),
+            |client| ClientMatch::One(client.id),
+        );
     };
     if let (true, Some(extents)) = (frame.global_position, frame.extents) {
         let placed: Vec<&&X11Client> = named

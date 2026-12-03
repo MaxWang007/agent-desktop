@@ -43,6 +43,7 @@ pub(super) fn close_app(
     close_app_command::execute(
         close_app_command::CloseAppArgs {
             app: args.app,
+            window_id: args.window_id,
             force: args.force,
             policy: if context.is_headed() {
                 agent_desktop_core::InteractionPolicy::headed()
@@ -85,7 +86,10 @@ pub(super) fn list_surfaces(
     adapter: &dyn PlatformAdapter,
 ) -> Result<Value, AppError> {
     list_surfaces_command::execute(
-        list_surfaces_command::ListSurfacesArgs { app: args.app },
+        list_surfaces_command::ListSurfacesArgs {
+            app: args.app,
+            window_id: args.window_id,
+        },
         adapter,
     )
 }

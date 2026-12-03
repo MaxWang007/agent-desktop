@@ -392,3 +392,6 @@ mod semantic_geometry_tests;
 
 #[path = "actionability_live_failure_tests.rs"]
 mod failure_tests;
+
+#[path = "actionability_live_value_free_tests.rs"]
+mod value_free_tests;

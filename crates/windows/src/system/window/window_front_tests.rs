@@ -18,6 +18,19 @@ fn window(visible: bool, iconic: bool, tool: bool, cloaked: bool) -> EnumeratedW
     }
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn a_front_read_over_a_pass_that_could_not_recover_reports_its_failure() {
+    let error = read_front_over(|_| {
+        Err(AdapterError::internal(
+            "EnumWindows failed to enumerate top-level windows",
+        ))
+    })
+    .expect_err("a failed pass is not a desktop with no windows, which the guard would run past");
+
+    assert_eq!(error.code, agent_desktop_core::ErrorCode::Internal);
+}
+
 #[test]
 fn a_window_that_could_be_the_front_is_shown_whole_and_not_a_tool() {
     assert!(can_be_front(&window(true, false, false, false)));

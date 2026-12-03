@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
+use crate::adapter::WindowFilter;
 use crate::adapter::{ActionOps, InputOps, ObservationOps, SystemOps};
 use crate::{AdapterError, InteractionLease, InteractionPolicy, WindowState};
 

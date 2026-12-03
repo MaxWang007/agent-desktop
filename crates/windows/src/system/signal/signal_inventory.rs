@@ -4,7 +4,6 @@ use agent_desktop_core::{
     AdapterError, AppInfo, AppPresentation, Deadline, ErrorCode, ProcessId, WindowInfo,
 };
 
-use crate::system::app_ops;
 use crate::system::process_identity;
 use crate::system::window::listing_retry::{LISTING_RACE_ATTEMPTS, retry_transient_window_race};
 use crate::system::window::window_enum::{EnumeratedWindow, enumerate_top_level};
@@ -163,7 +162,8 @@ fn assembly_phase(
     deadline: Deadline,
 ) -> Result<PassOutcome, AdapterError> {
     deadline.ensure_remaining()?;
-    let snapshot = app_ops::process_snapshot().map_err(remap_native_failure)?;
+    let snapshot =
+        crate::system::process_table::process_snapshot().map_err(remap_native_failure)?;
     let name_by_pid: HashMap<ProcessId, String> = snapshot
         .into_iter()
         .map(|row| (row.pid, row.name))
@@ -249,10 +249,21 @@ fn remap_native_failure(error: AdapterError) -> AdapterError {
     if error.code == ErrorCode::Timeout {
         return error;
     }
-    let mut mapped = AdapterError::new(ErrorCode::AppUnresponsive, error.message.clone())
-        .with_details(serde_json::json!({ "kind": "native_enumeration_failure" }));
+    let mut details = serde_json::json!({ "kind": "native_enumeration_failure" });
+    if let (Some(target), Some(serde_json::Value::Object(source))) =
+        (details.as_object_mut(), error.details.as_ref())
+    {
+        for (key, value) in source {
+            target.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    let mut mapped =
+        AdapterError::new(ErrorCode::AppUnresponsive, error.message.clone()).with_details(details);
     if let Some(detail) = error.platform_detail.as_deref() {
         mapped = mapped.with_platform_detail(detail.to_string());
+    }
+    if let Some(suggestion) = error.suggestion.as_deref() {
+        mapped = mapped.with_suggestion(suggestion.to_string());
     }
     mapped
 }

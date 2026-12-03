@@ -7,7 +7,7 @@ mod imp {
     };
     use std::time::{Duration, Instant};
 
-    const MAX_ANCESTOR_SCROLLS: usize = 10;
+    pub(super) const MAX_ANCESTOR_SCROLLS: usize = 10;
 
     pub fn scroll_into_view_impl(
         element: &AXElement,
@@ -20,6 +20,9 @@ mod imp {
         element: &AXElement,
         deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
+        if already_in_view(element, deadline) {
+            return Ok(DeliveryOutcome::Satisfied);
+        }
         match scroll_to_verified(element, deadline)? {
             outcome @ (DeliveryOutcome::Satisfied
             | DeliveryOutcome::Delivered(DeliveryObservation::Verified)) => Ok(outcome),
@@ -28,12 +31,17 @@ mod imp {
         }
     }
 
+    fn already_in_view(element: &AXElement, deadline: Deadline) -> bool {
+        matches!(direction_to_viewport(element, deadline), Ok(None))
+            && matches!(visible_through_ancestors(element, deadline), Ok(true))
+    }
+
     fn scroll_ancestor_until_visible(
         element: &AXElement,
         deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
         let mut delivery = crate::actions::DeliveryTracker::default();
-        for attempt in 0..MAX_ANCESTOR_SCROLLS {
+        for attempt in 0..=MAX_ANCESTOR_SCROLLS {
             let Some(direction) = direction_to_viewport(element, deadline)
                 .map_err(|error| delivery.annotate(error))?
             else {
@@ -51,6 +59,9 @@ mod imp {
                     DeliveryOutcome::Delivered(DeliveryObservation::Verified)
                 });
             };
+            if !scroll_budget_left(attempt) {
+                break;
+            }
             let parent = crate::actions::scroll_read::element(element, "AXParent", deadline)
                 .map_err(|error| delivery.annotate(error))?
                 .ok_or_else(|| {
@@ -74,6 +85,12 @@ mod imp {
             "Semantic ancestor scrolling did not bring the target into view",
         )
         .with_disposition(DeliverySemantics::delivered_unverified()))
+    }
+
+    /// The visibility check runs once more after the last scroll, so the
+    /// budget limits the scrolls and never the observation of their result.
+    pub(super) fn scroll_budget_left(attempt: usize) -> bool {
+        attempt < MAX_ANCESTOR_SCROLLS
     }
 
     fn direction_to_viewport(
@@ -144,13 +161,15 @@ mod imp {
     }
 
     pub(crate) fn direction_for_visibility(target: Rect, viewport: Rect) -> Option<Direction> {
-        if target.y < viewport.y {
+        let centre_x = target.x + target.width / 2.0;
+        let centre_y = target.y + target.height / 2.0;
+        if centre_y < viewport.y {
             Some(Direction::Up)
-        } else if target.y + target.height > viewport.y + viewport.height {
+        } else if centre_y > viewport.y + viewport.height {
             Some(Direction::Down)
-        } else if target.x < viewport.x {
+        } else if centre_x < viewport.x {
             Some(Direction::Left)
-        } else if target.x + target.width > viewport.x + viewport.width {
+        } else if centre_x > viewport.x + viewport.width {
             Some(Direction::Right)
         } else {
             None

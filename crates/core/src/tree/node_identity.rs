@@ -16,4 +16,8 @@ pub struct NodeIdentity {
     /// identity when a native id is recorded.
     #[serde(skip)]
     pub name_is_borrowed: bool,
+    /// The native id is the element's row position in its sibling list, so it
+    /// moves with a sort and is not identity.
+    #[serde(skip)]
+    pub native_id_is_positional: bool,
 }

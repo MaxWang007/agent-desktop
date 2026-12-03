@@ -1,5 +1,6 @@
 use agent_desktop_core::{
-    AdapterError, Deadline, DeliverySemantics, Effect, ErrorCode, InteractionPolicy,
+    AdapterError, Deadline, DeliveryObservation, DeliveryOutcome, DeliverySemantics, Effect,
+    ErrorCode, InteractionPolicy,
 };
 
 use super::select_search::SelectSearch;
@@ -123,7 +124,7 @@ pub(crate) fn select_collection_item(
     element: &AXElement,
     value: &str,
     deadline: Deadline,
-) -> Result<bool, AdapterError> {
+) -> Result<DeliveryOutcome, AdapterError> {
     let Some(candidate) =
         find_named_descendant(element, value, deadline, SelectSearch::Collection)?
     else {
@@ -276,37 +277,34 @@ fn boundary_children(
 }
 
 fn activate_menu_item(candidate: &AXElement, deadline: Deadline) -> Result<bool, AdapterError> {
-    deliver_candidate(false, || Ok(None), || press_candidate(candidate, deadline))
+    deliver_candidate(
+        false,
+        || Ok(DeliveryOutcome::NotDelivered),
+        || press_candidate(candidate, deadline),
+    )
+    .map(|outcome| outcome == DeliveryOutcome::Delivered(DeliveryObservation::Verified))
 }
 
 fn select_collection_candidate(
     candidate: &AXElement,
     deadline: Deadline,
-) -> Result<bool, AdapterError> {
+) -> Result<DeliveryOutcome, AdapterError> {
     deliver_candidate(
         true,
-        || {
-            use agent_desktop_core::{DeliveryObservation, DeliveryOutcome};
-            match super::container_select::select_within_container(candidate, deadline)? {
-                DeliveryOutcome::NotDelivered => Ok(None),
-                DeliveryOutcome::Satisfied
-                | DeliveryOutcome::Delivered(DeliveryObservation::Verified) => Ok(Some(true)),
-                DeliveryOutcome::Delivered(_) => Ok(Some(false)),
-            }
-        },
+        || super::container_select::select_within_container(candidate, deadline),
         || press_candidate(candidate, deadline),
     )
 }
 
 fn deliver_candidate(
     allow_selected_attribute: bool,
-    mut select_attribute: impl FnMut() -> Result<Option<bool>, AdapterError>,
+    mut select_attribute: impl FnMut() -> Result<DeliveryOutcome, AdapterError>,
     mut press: impl FnMut() -> Result<bool, AdapterError>,
-) -> Result<bool, AdapterError> {
+) -> Result<DeliveryOutcome, AdapterError> {
     let selected_error = if allow_selected_attribute {
         match select_attribute() {
-            Ok(Some(verified)) => return Ok(verified),
-            Ok(None) => None,
+            Ok(DeliveryOutcome::NotDelivered) => None,
+            Ok(outcome) => return Ok(outcome),
             Err(error) if error.disposition == DeliverySemantics::not_delivered() => Some(error),
             Err(error) => return Err(error),
         }
@@ -314,7 +312,7 @@ fn deliver_candidate(
         None
     };
     if press()? {
-        return Ok(false);
+        return Ok(DeliveryOutcome::Delivered(DeliveryObservation::Unverified));
     }
     if let Some(error) = selected_error {
         return Err(error);

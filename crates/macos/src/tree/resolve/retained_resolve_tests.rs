@@ -1,6 +1,6 @@
 use super::{
     RetainedFacts, RetainedMismatch, native_identifier_attribute, resolve_saved_token,
-    token_mismatch,
+    token_mismatch as match_token,
 };
 use agent_desktop_core::{
     Deadline, ElementIdentifier, IdentifierKind, ProcessId, RefCapabilities, RefEntry,
@@ -191,7 +191,7 @@ fn a_token_whose_element_has_no_open_window_is_stale() {
                 .is_ok_and(|role| role.as_deref() == Some("AXApplication"))
         })
         .expect("a running process that serves accessibility");
-    let token = super::super::retained::capture(&application)
+    let token = super::super::retained::capture(&application, Deadline::standard().unwrap())
         .unwrap()
         .expect("the application element yields a token");
     let mut saved = entry("application");
@@ -205,4 +205,52 @@ fn a_token_whose_element_has_no_open_window_is_stale() {
 
     assert_eq!(error.code, agent_desktop_core::ErrorCode::StaleRef);
     assert_eq!(error.details.as_ref().expect("details")["reason"], "window");
+}
+
+#[test]
+fn a_read_that_reports_an_invalid_element_marks_the_token_dead() {
+    let error =
+        crate::tree::surface_read::map_error("AXRole", accessibility_sys::kAXErrorInvalidUIElement);
+    let marked = super::destroyed_as_stale(&entry("button"), error);
+    assert!(agent_desktop_core::refs::resolve_errors::is_dead_element_token(&marked));
+}
+
+#[test]
+fn other_read_failures_do_not_mark_the_token_dead() {
+    let error =
+        crate::tree::surface_read::map_error("AXRole", accessibility_sys::kAXErrorCannotComplete);
+    let marked = super::destroyed_as_stale(&entry("button"), error);
+    assert!(!agent_desktop_core::refs::resolve_errors::is_dead_element_token(&marked));
+}
+
+fn token_mismatch(entry: &RefEntry, facts: &RetainedFacts<'_>) -> Option<RetainedMismatch> {
+    match_token(entry, facts, None)
+}
+
+#[test]
+fn hosted_control_uses_its_saved_owner_without_weakening_identity_checks() {
+    let stored = entry("textfield");
+    let actual = facts(8, Some("AXTextField"), Some("AXSecureTextField"), None);
+    assert_eq!(match_token(&stored, &actual, Some(8)), None);
+    assert_eq!(
+        match_token(&stored, &actual, Some(9)),
+        Some(RetainedMismatch::Pid)
+    );
+    assert_eq!(
+        match_token(&stored, &actual, None),
+        Some(RetainedMismatch::Pid)
+    );
+    assert_eq!(
+        match_token(&entry("button"), &actual, Some(8)),
+        Some(RetainedMismatch::Role)
+    );
+    let mut identified = stored;
+    identified.identity.native_id = Some(ElementIdentifier {
+        kind: IdentifierKind::AxIdentifier,
+        value: "password".into(),
+    });
+    assert_eq!(
+        match_token(&identified, &actual, Some(8)),
+        Some(RetainedMismatch::NativeId)
+    );
 }

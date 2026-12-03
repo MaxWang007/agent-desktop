@@ -45,6 +45,16 @@ fn exact_window_record_until_with(
     Ok(record)
 }
 
+/// Whether the inventory lists the window, or `None` when it no longer exists.
+/// A focused window the inventory does not list, such as the panel of a system
+/// prompt on a layer above the Dock, can never join to an inventory record.
+pub(crate) fn window_is_listed(window_number: i64) -> Result<Option<bool>, AdapterError> {
+    exact_window_dictionaries(window_number)?
+        .first()
+        .map(super::cg_window_listing::dictionary_is_listed)
+        .transpose()
+}
+
 fn exact_window_dictionaries(window_number: i64) -> Result<Vec<WindowDictionary>, AdapterError> {
     let window_id = u32::try_from(window_number).map_err(|_| {
         exact_window_source_error("Window ID is outside the CoreGraphics range", window_number)

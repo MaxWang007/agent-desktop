@@ -92,6 +92,7 @@ fn managed_decoy() -> WindowX11State {
         hidden: false,
         client_origin: (5, 7),
         shadow: (0, 0, 0, 0),
+        scale: 1,
     }
 }
 

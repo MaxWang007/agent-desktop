@@ -338,6 +338,19 @@ fn output_path_rejects_symlinks_and_creates_private_files() {
     std::fs::remove_dir(parent).expect("remove output directory");
 }
 
+#[test]
+fn a_window_without_process_identity_is_refused_before_capture() {
+    let mut adapter = ScreenshotAdapter::new();
+    adapter.windows[1].process_instance = None;
+    let mut request = args();
+    request.window_id = Some("w-42".into());
+
+    let error = screenshot::execute(request, &adapter).expect_err("incomplete identity");
+
+    assert_eq!(error.code(), "ACTION_NOT_SUPPORTED");
+    assert!(adapter.take_target().is_none());
+}
+
 fn output_path() -> PathBuf {
     std::env::temp_dir().join(format!(
         "agent-desktop-core-screenshot-{}-{:?}.png",

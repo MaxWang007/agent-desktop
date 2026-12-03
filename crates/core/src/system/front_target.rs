@@ -30,6 +30,13 @@ impl FrontTarget {
         }
     }
 
+    /// Whether the command is a launch that has not named the process it acts
+    /// on: its windows are its own, its program's, or, until it returns, an
+    /// instance of that program that was already running.
+    pub(crate) fn is_launch(&self) -> bool {
+        self.forwarded && self.pid.is_none()
+    }
+
     /// A command on a running process: its windows, and the new windows of
     /// processes that start after the capture and run its program.
     pub(crate) fn of_process(adapter: &dyn crate::adapter::PlatformAdapter, pid: u32) -> Self {

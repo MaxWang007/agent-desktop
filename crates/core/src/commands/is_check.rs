@@ -1,7 +1,7 @@
 use crate::{
     AppError, Rect,
     adapter::{PlatformAdapter, optional_live_read},
-    commands::helpers::resolve_ref_with_context,
+    commands::helpers::{operation_deadline, resolve_ref_with_deadline},
     context::CommandContext,
     refs::RefEntry,
     tree::element_state::ElementState,
@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 pub struct IsArgs {
     pub ref_id: String,
     pub property: IsProperty,
+    pub timeout_ms: Option<u64>,
 }
 
 pub enum IsProperty {
@@ -28,7 +29,8 @@ pub fn execute(
     adapter: &dyn PlatformAdapter,
     context: &CommandContext,
 ) -> Result<Value, AppError> {
-    let (entry, handle) = resolve_ref_with_context(&args.ref_id, adapter, context)?;
+    let deadline = operation_deadline(args.timeout_ms)?;
+    let (entry, handle) = resolve_ref_with_deadline(&args.ref_id, adapter, context, deadline)?;
 
     let prop_name = match args.property {
         IsProperty::Visible => "visible",
@@ -39,7 +41,6 @@ pub fn execute(
         IsProperty::Selected => "selected",
     };
 
-    let deadline = crate::Deadline::standard()?;
     let live_state = optional_live_read(adapter.get_live_state(&handle, deadline))?;
     let state = live_state
         .clone()

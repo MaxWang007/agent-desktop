@@ -258,10 +258,13 @@ impl ElementProperties {
     }
 
     fn value_without_rich_edit_terminator(&self) -> LocatorField<String> {
-        let read = match self.get(TreeProperty::Value).text() {
-            LocatorField::Absent => self
-                .gated_range_text()
-                .map_or(LocatorField::Absent, LocatorField::Known),
+        let value = self.get(TreeProperty::Value).text();
+        let range_text = || self.gated_range_text();
+        let read = match value {
+            LocatorField::Absent => range_text().map_or(LocatorField::Absent, LocatorField::Known),
+            LocatorField::Known(text) if text.is_empty() => {
+                range_text().map_or(LocatorField::Known(text), LocatorField::Known)
+            }
             other => other,
         };
         project_value(read, self.is_rich_edit())

@@ -8,26 +8,15 @@ mod imp {
     use crate::tree::automation::{UiaFailure, automation_client, failure_of, uia_error};
     use crate::tree::element::UIAElement;
     use crate::tree::name_evidence::read_label;
-    use crate::tree::properties::property_ids::TreeProperty;
     use crate::tree::properties::read_set::ReadSet;
-    use crate::tree::properties::{read_cached, read_live, read_one, rect_has_area};
+    use crate::tree::properties::{read_cached, read_live};
     use crate::tree::walk::cache::{build_walk_cache_request, policy_for_root};
     use crate::tree::walk::walker::{
-        DEFAULT_MAX_RAW_DEPTH, NodeKey, TreeSource, walk_identity_vocabulary, walk_vocabulary,
+        NodeKey, TreeSource, walk_identity_vocabulary, walk_node_evidence,
     };
-    use agent_desktop_core::{AdapterError, Deadline, LocatorField, Rect};
+    use agent_desktop_core::{AdapterError, Deadline};
     use uiautomation::UIAutomation;
     use uiautomation::core::{UICacheRequest, UITreeWalker};
-
-    /// The climb toward the root could not be completed with a confident
-    /// answer: either the operation budget ran out between two cross-process
-    /// walker calls, or a parent read failed with a fault other than
-    /// exhaustion. Code review found the two collapsing into the same "no
-    /// viewport" answer as reaching the true root, which a caller reads as
-    /// licence to treat a genuinely clipped target as unclipped - so both
-    /// causes share this one shape, distinct from `Ok(None)`.
-    #[derive(Debug)]
-    pub struct BudgetExpired;
 
     /// Whether two proxies address the same element.
     ///
@@ -49,111 +38,6 @@ mod imp {
         }
     }
 
-    /// One step toward the root.
-    ///
-    /// Exhaustion is `Ok(None)` - the climb reached the top - while any other
-    /// fault is `Err`, so a caller can tell "there is no parent" from "the
-    /// parent could not be read" and refuse to decide on the second.
-    pub fn parent_step(walker: &UITreeWalker, node: &UIAElement) -> Result<Option<UIAElement>, ()> {
-        match walker.get_parent(&node.0) {
-            Ok(parent) => Ok(Some(UIAElement::from(parent))),
-            Err(error) => {
-                if failure_of(&error).is_exhaustion() {
-                    Ok(None)
-                } else {
-                    Err(())
-                }
-            }
-        }
-    }
-
-    /// The nearest ancestor that advertises a scrollable viewport.
-    ///
-    /// Every step is a cross-process call, so the deadline is consulted once per
-    /// step and a truncated climb is `Err` rather than a confident "no
-    /// viewport" - which a caller would read as licence to skip the clipping
-    /// question entirely.
-    pub fn nearest_scroll_viewport(
-        target: &UIAElement,
-        walker: &UITreeWalker,
-        deadline: Deadline,
-    ) -> Result<Option<UIAElement>, BudgetExpired> {
-        let mut current = target.clone();
-        for _ in 0..DEFAULT_MAX_RAW_DEPTH as usize {
-            if deadline.is_expired() {
-                return Err(BudgetExpired);
-            }
-            let parent = match parent_step(walker, &current) {
-                Ok(Some(parent)) => parent,
-                Ok(None) => return Ok(None),
-                Err(()) => return Err(BudgetExpired),
-            };
-            if read_one(&parent, TreeProperty::ScrollAvailable).flag() == Some(true) {
-                return Ok(Some(parent));
-            }
-            current = parent;
-        }
-        Ok(None)
-    }
-
-    /// A resolved viewport's rectangle right now.
-    ///
-    /// Which ancestor clips the target is fixed for the life of one operation;
-    /// its rectangle is not. A poller re-reads this and never the climb.
-    pub fn viewport_bounds(viewport: &UIAElement) -> Result<Option<Rect>, AdapterError> {
-        use windows::Win32::Foundation::HWND;
-        use windows_sys::Win32::Foundation::{POINT, RECT};
-        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
-
-        let handle: HWND = viewport
-            .0
-            .get_native_window_handle()
-            .map_err(|error| uia_error(&error, "read viewport window"))?
-            .into();
-        if !handle.0.is_null() {
-            let mut rect = RECT::default();
-            let mut origin = POINT::default();
-            if unsafe { GetClientRect(handle.0, &mut rect) } == 0
-                || unsafe { ClientToScreen(handle.0, &mut origin) } == 0
-            {
-                return Err(AdapterError::new(
-                    agent_desktop_core::ErrorCode::ActionFailed,
-                    "Could not read the native scroll viewport",
-                ));
-            }
-            return Ok(Some(Rect {
-                x: f64::from(origin.x),
-                y: f64::from(origin.y),
-                width: f64::from(rect.right - rect.left),
-                height: f64::from(rect.bottom - rect.top),
-            }));
-        }
-        match read_one(viewport, TreeProperty::BoundingRectangle).bounds() {
-            LocatorField::Known(bounds) if rect_has_area(&bounds) => Ok(Some(bounds)),
-            LocatorField::Absent => Ok(None),
-            _ => Err(AdapterError::new(
-                agent_desktop_core::ErrorCode::ActionFailed,
-                "Could not read the scroll viewport bounds",
-            )),
-        }
-    }
-
-    /// The nearest scroll viewport's rectangle, for a caller that climbs once
-    /// and reads once.
-    pub fn nearest_scroll_viewport_bounds(
-        target: &UIAElement,
-        walker: &UITreeWalker,
-        deadline: Deadline,
-    ) -> Result<Option<Rect>, BudgetExpired> {
-        nearest_scroll_viewport(target, walker, deadline)?
-            .as_ref()
-            .map(viewport_bounds)
-            .transpose()
-            .map(Option::flatten)
-            .map_err(|_| BudgetExpired)
-    }
-
     /// The production enumeration surface: the raw view walker, plus the cache
     /// request the provider class earned.
     pub struct UiaTreeSource {
@@ -167,6 +51,11 @@ mod imp {
         /// emptiness test would otherwise skip the anonymous `Group`/`Pane`
         /// containers native stacks are full of.
         chromium_provenance: bool,
+        /// Whether the root's owning window is minimized, asked once per
+        /// walk. Its descendants keep reporting a clear `IsOffscreen`, so the
+        /// walk carries the window's truth into every node, as the live read
+        /// does.
+        owner_minimized: bool,
     }
 
     impl UiaTreeSource {
@@ -197,7 +86,22 @@ mod imp {
                 cache,
                 read_set,
                 chromium_provenance,
+                owner_minimized: false,
             })
+        }
+
+        /// Asks once whether the root's owning window is minimized. A walk
+        /// that reads no states has nothing to mark, and a window question
+        /// that cannot be answered changes nothing.
+        pub fn noting_owner_minimized(
+            mut self,
+            root: &UIAElement,
+            deadline: Deadline,
+            identity_only: bool,
+        ) -> Self {
+            self.owner_minimized = !identity_only
+                && crate::tree::minimized::owning_window_minimized(root, deadline).unwrap_or(false);
+            self
         }
 
         /// Prefetches the walk property set onto the caller's root.
@@ -240,6 +144,17 @@ mod imp {
             .map_err(|error| failure_of(&error))
         }
 
+        fn refreshed(&self, node: &UIAElement) -> Result<UIAElement, UiaFailure> {
+            match &self.cache {
+                Some(request) => node
+                    .0
+                    .build_updated_cache(request)
+                    .map(UIAElement::from)
+                    .map_err(|error| failure_of(&error)),
+                None => Ok(node.clone()),
+            }
+        }
+
         fn identity(&self, node: &UIAElement) -> NodeKey {
             identity(node)
         }
@@ -262,11 +177,12 @@ mod imp {
             };
             let failed = u64::try_from(errors.len()).unwrap_or(u64::MAX);
             let label = read_label(node, self.cache.is_some());
-            let vocabulary = if self.read_set.reads_geometry_states_and_actions() {
-                walk_vocabulary(&properties, &label)
-            } else {
-                walk_identity_vocabulary(&properties, &label)
-            };
+            if self.read_set.reads_geometry_states_and_actions() {
+                let (properties, evidence) =
+                    walk_node_evidence(properties, &label, self.owner_minimized);
+                return (properties, evidence, failed);
+            }
+            let vocabulary = walk_identity_vocabulary(&properties, &label);
             (
                 properties.clone(),
                 properties.locator_evidence(vocabulary),
@@ -312,6 +228,15 @@ mod imp {
 
         pub fn prepare_root(&self, root: &UIAElement) -> Result<UIAElement, AdapterError> {
             Ok(root.clone())
+        }
+
+        pub fn noting_owner_minimized(
+            self,
+            _root: &UIAElement,
+            _deadline: agent_desktop_core::Deadline,
+            _identity_only: bool,
+        ) -> Self {
+            self
         }
     }
 
@@ -362,10 +287,11 @@ mod imp {
 pub use imp::UiaTreeSource;
 
 #[cfg(target_os = "windows")]
-pub(crate) use imp::{
-    BudgetExpired, identity, nearest_scroll_viewport, nearest_scroll_viewport_bounds, parent_step,
-    same_element, viewport_bounds,
+pub(crate) use super::walker_climb::{
+    BudgetExpired, nearest_scroll_viewport, nearest_scroll_viewport_bounds, parent_step,
 };
+#[cfg(target_os = "windows")]
+pub(crate) use imp::{identity, same_element};
 
 /// Walks a live UI Automation subtree from an arbitrary root element.
 ///
@@ -379,7 +305,11 @@ pub fn walk_uia_subtree(
     budget: WalkBudget,
     identity_only: bool,
 ) -> Result<WalkOutcome, AdapterError> {
-    let source = UiaTreeSource::for_root_reading(root, identity_only)?;
+    let source = UiaTreeSource::for_root_reading(root, identity_only)?.noting_owner_minimized(
+        root,
+        budget.deadline,
+        identity_only,
+    );
     let prepared = source.prepare_root(root)?;
     walk_from_root(&source, &prepared, root_source, surface, budget)
 }

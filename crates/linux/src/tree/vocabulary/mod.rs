@@ -15,7 +15,7 @@ use agent_desktop_core::{IdentifierEvidence, LocatorField, NodeDescriptor};
 
 use super::RawNode;
 use super::vocabulary::descriptor::descriptors;
-use super::vocabulary::identity::identifier_evidence;
+use super::vocabulary::identity::{identifier_evidence, with_cell_position};
 use super::vocabulary::label_outcome::LabelOutcome;
 use super::vocabulary::name_evidence::name_fields;
 use super::vocabulary::placeholder::read_placeholder;
@@ -42,17 +42,29 @@ pub(crate) fn resolve_vocabulary(
 ) -> ResolvedVocabulary {
     let traits = &node.traits;
     let placeholder = read_placeholder(&node.properties, &traits.role, &node.attributes);
-    let (name, description, borrowed) =
-        name_fields(&node.properties, &traits.role, &placeholder, label);
+    let place = node.properties.grid.cell.as_ref();
+    let row_label = match (label, place) {
+        (LabelOutcome::Unlabelled, Some(place)) => Some(LabelOutcome::Text(place.row_text.clone())),
+        _ => None,
+    };
+    let (name, description, borrowed) = name_fields(
+        &node.properties,
+        &traits.role,
+        &placeholder,
+        row_label.as_ref().unwrap_or(label),
+    );
     ResolvedVocabulary {
         role: resolve_role(traits, &node.attributes),
         states: resolve_states(&traits.role, &traits.states),
         name,
         description,
-        identifiers: identifier_evidence(
-            &node.properties.accessible_id,
-            &node.attributes,
-            in_web_document,
+        identifiers: with_cell_position(
+            identifier_evidence(
+                &node.properties.accessible_id,
+                &node.attributes,
+                in_web_document,
+            ),
+            place,
         )
         .with_borrowed_name(borrowed),
         descriptor: NodeDescriptor {

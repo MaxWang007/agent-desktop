@@ -95,6 +95,8 @@ pub(crate) fn decode(token: &str) -> Option<ElementToken> {
 /// A hash of the fields resolution holds an element to: role, stable name,
 /// description and native identifier. Values and bounds are never identity,
 /// and neither is a name borrowed from a label when a native id is recorded.
+/// A grid position is where a cell sits, not which cell it is, so it never
+/// frees a borrowed name.
 fn fingerprint(evidence: &LocatorEvidence) -> Option<u64> {
     let role = evidence.role.known()?;
     let name = read(&evidence.name)?;
@@ -104,8 +106,12 @@ fn fingerprint(evidence: &LocatorEvidence) -> Option<u64> {
         return None;
     }
     let native_id = evidence.identifiers.preferred_value();
+    let names_the_element = evidence
+        .identifiers
+        .preferred_identifier()
+        .is_some_and(|identifier| identifier.kind != agent_desktop_core::IdentifierKind::GridCell);
     let name = agent_desktop_core::refs::ref_identity::stable_name(role, name, value)
-        .filter(|_| !(evidence.identifiers.name_is_borrowed() && native_id.is_some()));
+        .filter(|_| !(evidence.identifiers.name_is_borrowed() && names_the_element));
     let description = description.filter(|text| !text.trim().is_empty());
     let fields = [Some(role.as_str()), name, description, native_id];
     Some(fields.iter().fold(FNV_OFFSET, |hash, field| {

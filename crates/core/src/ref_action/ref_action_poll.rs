@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 use serde_json::json;
 
 use crate::{
-    ActionRequest, AdapterError, Deadline, ErrorCode, NativeHandle,
+    ActionRequest, AdapterError, Deadline, DeliverySemantics, ErrorCode, NativeHandle,
     ref_action::ref_action_context::RefActionContext,
     ref_action::ref_action_poll_state::RefActionPollState,
     ref_action::ref_action_wait_context::RefActionWaitContext,
@@ -75,6 +77,11 @@ pub(crate) fn execute_poll_loop(
                     let scroll_can_help = should_scroll_after_preflight(request, &error)
                         && !failed_check(&error, "enabled");
                     if !focus_pending && !scroll_can_help {
+                        if let Some(refusal) =
+                            inactive_app_refusal(context, request, &error, deadline)
+                        {
+                            return Err(state.attach_error_metrics(refusal));
+                        }
                         handle_actionability_failure(&mut state, error, deadline)?;
                         continue;
                     }
@@ -210,9 +217,16 @@ fn timeout(state: &RefActionPollState, deadline: Deadline) -> AdapterError {
     {
         object.insert("transient_ambiguity".into(), true.into());
     }
-    AdapterError::timeout("Target did not become actionable within the wait budget")
-        .with_details(details)
-        .with_disposition(crate::DeliverySemantics::not_delivered())
+    let mut error =
+        AdapterError::timeout("Target did not become actionable within the wait budget")
+            .with_details(details)
+            .with_disposition(crate::DeliverySemantics::not_delivered());
+    if state.target_stayed_disabled() {
+        error = error.with_suggestion(
+            "The target stayed disabled and nothing was sent. Waiting longer does not enable it: change the app state that disables it (for example fill a required field), then take a fresh snapshot and retry.",
+        );
+    }
+    error
 }
 
 fn settled_identity(
@@ -284,3 +298,55 @@ pub(crate) fn timeout_with_last_report(last_report: serde_json::Value) -> Adapte
 #[cfg(test)]
 #[path = "ref_action_poll_tests.rs"]
 mod tests;
+
+/// How long a disabled target may stay disabled before the application is
+/// asked whether it is in the background. A control that a prior step just
+/// enabled flips within this time, so the grace keeps that sequence working.
+const DISABLED_GRACE: Duration = Duration::from_millis(1_000);
+
+/// Whether a target that stays disabled should be refused because its
+/// application is not active. Only headless actions qualify: a headed action
+/// brings the window forward before it reads the target.
+fn refuses_inactive_app(
+    headed: bool,
+    enabled_failed: bool,
+    elapsed: Duration,
+    frontmost: impl FnOnce() -> Option<bool>,
+) -> bool {
+    !headed && enabled_failed && elapsed >= DISABLED_GRACE && frontmost() == Some(false)
+}
+
+fn inactive_app_refusal(
+    context: RefActionWaitContext<'_>,
+    request: &ActionRequest,
+    error: &AdapterError,
+    deadline: Deadline,
+) -> Option<AdapterError> {
+    refuses_inactive_app(
+        request.policy.is_headed(),
+        failed_check(error, "enabled"),
+        deadline.elapsed(),
+        || {
+            context
+                .adapter
+                .app_is_frontmost(context.entry.process.pid.get(), deadline)
+        },
+    )
+    .then(inactive_app_error)
+}
+
+fn inactive_app_error() -> AdapterError {
+    AdapterError::new(
+        ErrorCode::ActionFailed,
+        "The target is disabled while its application is in the background",
+    )
+    .with_details(json!({
+        "kind": "target_disabled_app_inactive",
+        "physical_delivery_started": false,
+    }))
+    .with_disposition(DeliverySemantics::not_delivered())
+    .with_suggestion(format!(
+        "Some applications disable commands such as Save until they are the active application, and waiting does not enable them. {} If the application is already active, change the state that disables the target, then take a fresh snapshot.",
+        crate::headed_mode_suggestion("brings the application forward before it acts")
+    ))
+}

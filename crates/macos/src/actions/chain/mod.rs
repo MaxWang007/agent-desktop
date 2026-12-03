@@ -1,6 +1,7 @@
 pub(crate) mod activate_descendant;
 mod chain_context;
 pub(crate) mod chain_defs;
+pub(crate) mod chain_disclosure_menu;
 pub(crate) mod chain_disclosure_steps;
 pub(crate) mod chain_menu_steps;
 pub(crate) mod chain_run;

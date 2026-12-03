@@ -106,6 +106,7 @@ impl SystemOps for IncompleteAfterLease {
 fn incomplete_post_lease_inventory_refuses_close_before_delivery() {
     let error = crate::commands::close_app::execute(
         crate::commands::close_app::CloseAppArgs {
+            window_id: None,
             app: "Example".into(),
             force: false,
             policy: crate::InteractionPolicy::headless(),

@@ -5,8 +5,10 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use super::{Described, Hit, NodeSource};
 use crate::system::{ACCESSIBLE_INTERFACE, PROPERTIES_INTERFACE, within};
 use crate::tree::element::child_view::{is_child_at_own_index, presented_children};
+use crate::tree::hit_test::hit_guard::has_no_geometry;
 use crate::tree::properties::node_read::call;
-use crate::tree::surfaces::window_extents::{WINDOW_COORDINATES, read_extents_async};
+use crate::tree::surfaces::window_extents::{WINDOW_COORDINATES, read_component_extents_async};
+use crate::tree::vocabulary::state_bits::{SHOWING, StateBits};
 use crate::tree::{AtspiElement, COMPONENT_INTERFACE, Extents};
 
 const NULL_PATH: &str = "/org/a11y/atspi/null";
@@ -43,6 +45,19 @@ async fn string_property(
     .ok()?;
     let value = reply.body().deserialize::<OwnedValue>().ok()?;
     value.downcast_ref::<&str>().ok().map(str::to_owned)
+}
+
+impl BusNodes<'_> {
+    async fn is_showing(&self, node: &AtspiElement) -> Result<bool, AdapterError> {
+        let reply = call(self.connection, node, ACCESSIBLE_INTERFACE, "GetState", &()).await;
+        match reply.and_then(|message| message.body().deserialize::<Vec<u32>>()) {
+            Ok(words) => Ok(StateBits::new(&words).has(SHOWING)),
+            Err(error) if crate::system::is_connection_failure(&error) => {
+                Err(crate::system::classify(&error))
+            }
+            Err(_) => Ok(true),
+        }
+    }
 }
 
 impl NodeSource for BusNodes<'_> {
@@ -165,20 +180,39 @@ impl NodeSource for BusNodes<'_> {
             } else {
                 WINDOW_COORDINATES
             };
-            let window_extents = read_extents_async(self.connection, node, coordinates)
-                .await?
-                .and_then(|rect| match self.screen_origin {
-                    Some(origin) => crate::tree::placement::frame_geometry::window_point(
-                        origin,
-                        (rect.x, rect.y),
-                    )
-                    .map(|(x, y)| Extents { x, y, ..rect }),
-                    None => Some(rect),
-                });
+            let without_component = match crate::tree::properties::interface_support::supports(
+                self.connection,
+                node,
+                COMPONENT_INTERFACE,
+            )
+            .await
+            {
+                Ok(supported) => !supported,
+                Err(error) if crate::system::is_connection_failure(&error) => {
+                    return Err(crate::system::classify(&error));
+                }
+                Err(_) => false,
+            };
+            let component_extents = if without_component {
+                None
+            } else {
+                read_component_extents_async(self.connection, node, coordinates).await?
+            };
+            let window_extents = component_extents.and_then(|rect| match self.screen_origin {
+                Some(origin) => {
+                    crate::tree::placement::frame_geometry::window_point(origin, (rect.x, rect.y))
+                        .map(|(x, y)| Extents { x, y, ..rect })
+                }
+                None => Some(rect),
+            });
+            let groups = window_extents.is_none_or(has_no_geometry);
+            let not_showing = groups && !self.is_showing(node).await?;
             Ok(Described {
                 role,
                 name,
                 window_extents,
+                without_component,
+                not_showing,
             })
         })
     }

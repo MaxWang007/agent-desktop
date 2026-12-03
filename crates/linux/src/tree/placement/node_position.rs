@@ -2,7 +2,7 @@ use super::visibility::is_sentinel;
 use agent_desktop_core::BoundsSpace;
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 
-use super::frame_geometry::{pointer_bounds, popup_origin};
+use super::frame_geometry::{frame_scale, pointer_bounds, popup_origin, scaled};
 use crate::system::process::toolkit_id::ToolkitId;
 use crate::system::window::window_position::{origin_of_client, rect_of_client};
 use crate::system::x11::map::ClientMatch;
@@ -39,6 +39,7 @@ fn for_each_read(node: &mut WalkedNode<ObservedRead>, visit: &mut impl FnMut(&mu
 struct FramePlace {
     origin: (i32, i32),
     drawn: Option<Extents>,
+    scale: i32,
 }
 
 /// The rectangle the frame's X11 client draws `element` at, when `element` is
@@ -93,7 +94,12 @@ fn place_read_bounds(
     read.node.extents = drawn_frame(&read.node.element, place)
         .or_else(|| {
             place.zip(window).and_then(|(place, window)| {
-                pointer_bounds(toolkit, screen, window, Some(place.origin))
+                pointer_bounds(
+                    toolkit,
+                    screen,
+                    scaled(window, place.scale)?,
+                    Some(place.origin),
+                )
             })
         })
         .map_or_else(
@@ -192,6 +198,7 @@ fn place_of(
         .map(|origin| FramePlace {
             origin,
             drawn: None,
+            scale: 1,
         }));
     }
     let facts = FrameFacts {
@@ -215,9 +222,15 @@ fn place_of(
         .flatten()
     });
     Ok(match found {
-        ClientMatch::One(id) => origin_of_client(&clients, id).map(|origin| FramePlace {
-            origin,
-            drawn: rect_of_client(&clients, id),
+        ClientMatch::One(id) => origin_of_client(&clients, id).map(|origin| {
+            let drawn = rect_of_client(&clients, id);
+            FramePlace {
+                origin,
+                drawn,
+                scale: screen
+                    .zip(drawn)
+                    .map_or(1, |(frame, drawn)| frame_scale(frame, drawn, (0, 0, 0, 0))),
+            }
         }),
         ClientMatch::Several(_) | ClientMatch::NoClient => None,
     })

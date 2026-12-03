@@ -28,7 +28,14 @@ pub(crate) fn validate(
                 window.client_origin.1.checked_add(shadow.1)?,
             ))
         })?;
-        let point = pixel(point.x - f64::from(origin.0), point.y - f64::from(origin.1))?;
+        let scale = match (placed.popup_origin, placed.x11) {
+            (None, Some(window)) => window.scale,
+            _ => 1,
+        };
+        let point = pixel(
+            (point.x - f64::from(origin.0)) / f64::from(scale),
+            (point.y - f64::from(origin.1)) / f64::from(scale),
+        )?;
         if !admits(node, point) || !admits(frame, point) {
             return None;
         }
@@ -50,3 +57,7 @@ pub(crate) fn validate(
         .with_disposition(DeliverySemantics::not_delivered())
     })
 }
+
+#[cfg(test)]
+#[path = "physical_aim_tests.rs"]
+mod tests;

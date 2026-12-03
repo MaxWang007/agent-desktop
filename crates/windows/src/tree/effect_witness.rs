@@ -42,6 +42,9 @@ pub(crate) fn hwnd_of(runtime_id: &[i32]) -> Option<isize> {
 #[cfg(target_os = "windows")]
 mod imp {
     use super::{content_sign, hwnd_of, surfaces_from};
+    use crate::system::window::desktop_attach::{
+        EnumEvent, attach_default_desktop, drive_enumeration,
+    };
     use crate::tree::automation::{automation_client, uia_error};
     use crate::tree::element::{UIAElement, uia_element};
     use crate::tree::hit_test::corroborate::element_root_hwnd;
@@ -55,7 +58,7 @@ mod imp {
     use std::cell::RefCell;
     use uiautomation::UIAutomation;
     use uiautomation::core::UICacheRequest;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, SetLastError};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GA_ROOT, GUITHREADINFO, GW_CHILD, GW_HWNDNEXT, GetAncestor, GetGUIThreadInfo,
         GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsChild, IsWindowVisible,
@@ -166,7 +169,7 @@ mod imp {
             .0
             .get_process_id()
             .ok()
-            .map(|pid| process_windows(pid, anchor));
+            .and_then(|pid| process_windows(pid, anchor));
         WindowWitness {
             title: root.and_then(title_of),
             content: root.and_then(content_of),
@@ -195,7 +198,10 @@ mod imp {
 
     /// The visible top-level windows of a process, and whether `target` is one
     /// of them: one `EnumWindows` pass with one owner read per window.
-    fn process_windows(pid: u32, target: Option<isize>) -> (u32, Option<bool>) {
+    ///
+    /// A pass that fails both on this desktop and after the `Default` desktop
+    /// attaches is unknown, not a process with no windows.
+    fn process_windows(pid: u32, target: Option<isize>) -> Option<(u32, Option<bool>)> {
         struct Listing {
             pid: u32,
             target: isize,
@@ -226,8 +232,18 @@ mod imp {
             count: 0,
             found: false,
         };
-        unsafe { EnumWindows(Some(list), &mut listing as *mut Listing as LPARAM) };
-        (listing.count, target.map(|_| listing.found))
+        let sweep = || -> EnumEvent {
+            listing.count = 0;
+            listing.found = false;
+            unsafe { SetLastError(0) };
+            let listed = unsafe { EnumWindows(Some(list), &mut listing as *mut Listing as LPARAM) };
+            if listed != 0 {
+                return EnumEvent::Swept;
+            }
+            EnumEvent::SweepFailed(unsafe { GetLastError() })
+        };
+        drive_enumeration(sweep, attach_default_desktop).ok()?;
+        Some((listing.count, target.map(|_| listing.found)))
     }
 }
 

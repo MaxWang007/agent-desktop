@@ -43,6 +43,7 @@ pub fn execute(
                 )?,
                 None => crate::actions::headed_focus::focus_process_window(
                     process.clone(),
+                    &live.name,
                     adapter,
                     context,
                     &lease,

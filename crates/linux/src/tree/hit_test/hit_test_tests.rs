@@ -367,6 +367,9 @@ mod shadow;
 #[path = "hit_test_popup_tests.rs"]
 mod popup;
 
+#[path = "hit_test_scale_tests.rs"]
+mod scale;
+
 #[path = "hit_test_overlap_tests.rs"]
 mod overlap;
 

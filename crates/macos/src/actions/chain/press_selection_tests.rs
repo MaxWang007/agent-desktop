@@ -13,6 +13,7 @@ fn press_with(
 ) -> (DeliveryOutcome, bool) {
     let fallback_ran = Cell::new(false);
     let outcome = press_then_select(
+        Some(false),
         || Ok(SENT),
         || selection,
         || {
@@ -56,6 +57,7 @@ fn a_press_that_settled_the_action_never_reads_the_selection_or_selects() {
         SEEN,
     ] {
         let outcome = press_then_select(
+            Some(false),
             || Ok(pressed),
             || panic!("the selection was read after a settled press"),
             || panic!("the container was selected after a settled press"),
@@ -68,6 +70,7 @@ fn a_press_that_settled_the_action_never_reads_the_selection_or_selects() {
 #[test]
 fn a_container_selection_failing_after_the_press_keeps_the_press_on_record() {
     let error = press_then_select(
+        Some(false),
         || Ok(SENT),
         || Some(false),
         || {
@@ -78,4 +81,16 @@ fn a_container_selection_failing_after_the_press_keeps_the_press_on_record() {
     .unwrap_err();
 
     assert_eq!(error.disposition, DeliverySemantics::delivered_unverified());
+}
+
+#[test]
+fn a_press_on_a_target_that_was_already_selected_stays_unverified() {
+    let outcome = press_then_select(
+        Some(true),
+        || Ok(SENT),
+        || Some(true),
+        || panic!("an already selected target was selected again"),
+    )
+    .unwrap();
+    assert_eq!(outcome, SENT);
 }

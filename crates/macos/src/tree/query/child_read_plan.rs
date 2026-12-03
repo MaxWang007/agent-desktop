@@ -63,9 +63,22 @@ impl ChildReadPlan {
     }
 }
 
+/// A second count only validates elements that were read against it. A read
+/// that loaded no elements has nothing to validate, so it costs one IPC call.
+pub(crate) fn needs_recount(requested_elements: usize) -> bool {
+    requested_elements > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_that_loads_no_elements_needs_no_second_count() {
+        assert!(!needs_recount(0));
+        assert!(needs_recount(1));
+        assert!(needs_recount(128));
+    }
 
     #[test]
     fn boundary_nodes_request_only_the_native_child_count() {

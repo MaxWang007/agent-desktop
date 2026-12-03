@@ -205,7 +205,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "target/${{ matrix.target }}/release/agent-desktop.exe" version
+          $binary = "target/${{ matrix.target }}/release/agent-desktop.exe"
+          & scripts/check-windows-crt-imports.ps1 $binary
+          if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $binary version
           if ($LASTEXITCODE -ne 0) {
             Write-Host "FAIL: agent-desktop version exited $LASTEXITCODE on the freshly built binary"
             exit $LASTEXITCODE

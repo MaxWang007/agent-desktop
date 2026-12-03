@@ -6,6 +6,14 @@ use crate::system::SharedBus;
 use crate::system::shell::kinds::advertised;
 
 #[test]
+fn a_present_shell_advertises_only_the_containers_it_can_locate() {
+    assert_eq!(
+        advertised(&super::super::detect::Fact::Present),
+        [SnapshotSurface::SystemTray, SnapshotSurface::ActionCenter]
+    );
+}
+
+#[test]
 fn an_absent_or_unreadable_tree_advertises_nothing() {
     for tree in [
         super::super::detect::Fact::Absent("x".to_owned()),

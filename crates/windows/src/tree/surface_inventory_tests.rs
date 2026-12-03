@@ -2,8 +2,8 @@
 #![cfg(all(test, target_os = "windows"))]
 
 use super::list_surfaces_for_process;
-use crate::system::app_ops::process_snapshot;
 use crate::system::process_identity::token_for_pid;
+use crate::system::process_table::process_snapshot;
 use crate::system::window::window_enum::enumerate_top_level;
 use crate::system::window::window_identity::live_window_owner;
 use crate::system::window::window_ops::passes_filter;

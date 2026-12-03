@@ -1,6 +1,6 @@
 use super::Placement;
 use super::display_bounds::off_every_display;
-use super::frame_geometry::pointer_bounds;
+use super::frame_geometry::{pointer_bounds, scaled};
 use super::offscreen::{OffscreenInput, offscreen};
 use super::placed_states::PlacedStates;
 use crate::tree::properties::toolkit_trust::reports_global_position;
@@ -132,6 +132,11 @@ pub(crate) fn pointer_extents(read: &ObservedRead, placement: &Placement) -> Opt
         return None;
     };
     let window: Extents = placement.node?;
+    let scale = match (placement.popup_origin, placement.x11) {
+        (None, Some(x11)) => x11.scale,
+        _ => 1,
+    };
+    let window = scaled(window, scale)?;
     let origin = placement.popup_origin.or_else(|| {
         placement.x11.and_then(|x11| {
             Some((

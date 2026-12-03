@@ -151,6 +151,7 @@ fn saved_snapshot_and_click_capture_use_exact_source_evidence() {
         );
         return;
     }
+    crate::main_tests::platform_private_file_ops::install();
     let window = window();
     let entry: RefEntry = serde_json::from_value(json!({
         "pid": 5, "process_instance": "test-instance", "role": "button", "name": "Save",

@@ -46,12 +46,16 @@ pub(crate) fn transient_surface_in_window(
     deadline: Deadline,
 ) -> Result<Option<AXElement>, AdapterError> {
     super::app_menu::observe(identity, deadline, || {
-        let owner =
-            crate::system::window::window_resolve::window_element_for_info(window, deadline)?;
-        Ok(
-            super::app_menu::find_transient_surface(owner, "window".into(), deadline)?
-                .map(|(_, surface)| surface),
-        )
+        let owners =
+            crate::system::window::window_resolve::observation_window_elements(window, deadline)?;
+        for owner in owners {
+            if let Some((_, surface)) =
+                super::app_menu::find_transient_surface(owner, "window".into(), deadline)?
+            {
+                return Ok(Some(surface));
+            }
+        }
+        Ok(None)
     })
 }
 

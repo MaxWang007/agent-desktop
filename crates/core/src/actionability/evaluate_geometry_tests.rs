@@ -130,3 +130,20 @@ fn geometry_gap_preserves_permanent_action_and_policy_refusals() {
         assert_eq!(error.code, code);
     }
 }
+
+#[test]
+fn scroll_to_is_actionable_when_live_bounds_are_unknown() {
+    let mut unbounded = evidence();
+    unbounded.bounds = None;
+    unbounded.state.offscreen = Some(true);
+    unbounded.available_actions = vec![crate::actions::capability::SCROLL_TO.into()];
+    let report = build_report(
+        StabilityExpectation::permissive(None),
+        &unbounded,
+        &ActionRequest::headless(Action::ScrollTo),
+        None,
+        crate::Deadline::after(1000).unwrap(),
+    )
+    .unwrap();
+    assert!(report.actionable, "{:?}", report.checks);
+}
