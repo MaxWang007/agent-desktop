@@ -1,8 +1,9 @@
 use super::super::child_read_telemetry::record_status as record_error;
-use super::imp::{is_absent_error, read_without_count};
+use super::imp::read_without_count;
 use super::*;
 use accessibility_sys::{
     kAXErrorAttributeUnsupported, kAXErrorCannotComplete, kAXErrorFailure, kAXErrorNoValue,
+    kAXErrorNotImplemented,
 };
 use agent_desktop_core::Deadline;
 
@@ -37,10 +38,61 @@ fn child_reads_distinguish_expired_deadlines_from_invalid_elements() {
 }
 
 #[test]
-fn unsupported_and_missing_child_attributes_are_authoritatively_absent() {
-    assert!(is_absent_error(kAXErrorAttributeUnsupported));
-    assert!(is_absent_error(kAXErrorNoValue));
-    assert!(!is_absent_error(kAXErrorCannotComplete));
+fn child_attribute_absence_distinguishes_leaf_failure_from_containers() {
+    let absent = |role, error| is_absent_for_read("AXChildren", role, error);
+    for code in [
+        kAXErrorAttributeUnsupported,
+        kAXErrorNoValue,
+        kAXErrorNotImplemented,
+    ] {
+        assert!(absent(Some("AXGroup"), code));
+        assert!(is_absent_for_read("AXWindows", None, code));
+    }
+    assert!(absent(Some("AXTextField"), kAXErrorFailure));
+    assert!(!absent(Some("AXGroup"), kAXErrorFailure));
+    assert!(!absent(None, kAXErrorFailure));
+    assert!(!absent(Some("AXTextField"), kAXErrorCannotComplete));
+    assert!(!is_absent_for_read("AXWindows", None, kAXErrorFailure));
+}
+
+#[test]
+fn leaf_children_absence_after_count_one_and_container_negatives() {
+    let absent = |attribute, role, count, had_progress| {
+        is_absent_leaf_prefix(
+            attribute,
+            role,
+            count,
+            PrefixReadError {
+                error: kAXErrorFailure,
+                had_progress,
+            },
+        )
+    };
+    assert!(absent("AXChildren", Some("AXTextField"), 1, false));
+    assert!(!absent("AXChildren", Some("AXTextField"), 2, false));
+    assert!(!absent("AXChildren", Some("AXTextField"), 1, true));
+    assert!(!absent("AXChildren", Some("AXGroup"), 1, false));
+    assert!(!absent("AXChildren", None, 1, false));
+    assert!(!absent("AXWindows", None, 1, false));
+    assert!(!is_absent_leaf_prefix(
+        "AXChildren",
+        Some("AXTextField"),
+        1,
+        PrefixReadError {
+            error: kAXErrorCannotComplete,
+            had_progress: false,
+        },
+    ));
+}
+
+#[test]
+fn indexed_absence_on_container_stays_incomplete() {
+    let read = ChildRead::indexed(Vec::new(), 1, 0, Ok(1), ChildReadStatus::default());
+
+    assert!(!read.complete && !read.prefix_certain);
+    assert_eq!(read.total_count, 1);
+    assert!(read.truncated());
+    assert_eq!(read.source_availability, ChildSourceAvailability::Available);
 }
 
 #[test]
@@ -162,7 +214,8 @@ fn page_error_after_progress_is_not_collapsed_to_a_short_complete_read() {
     .err()
     .expect("a later native error must remain visible");
 
-    assert_eq!(error, kAXErrorCannotComplete);
+    assert_eq!(error.error, kAXErrorCannotComplete);
+    assert!(error.had_progress);
 }
 
 #[test]
@@ -196,7 +249,7 @@ fn count_fallback_preserves_a_terminal_prefix_failure() {
     record_error(&mut status, kAXErrorCannotComplete);
     let read = read_without_count(
         &AXElement(std::ptr::null_mut()),
-        "AXChildren",
+        ("AXChildren", None),
         1,
         Deadline::after(1000).unwrap(),
         status,

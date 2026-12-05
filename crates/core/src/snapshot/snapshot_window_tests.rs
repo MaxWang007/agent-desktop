@@ -341,3 +341,45 @@ fn a_window_owned_surface_kind_is_not_routed_to_the_seam() {
         assert_eq!(resolved.id, "w-1");
     }
 }
+
+struct ByIdAdapter(WindowInfo);
+
+impl ObservationOps for ByIdAdapter {
+    fn list_windows(
+        &self,
+        filter: &WindowFilter,
+        _deadline: crate::Deadline,
+    ) -> Result<Vec<WindowInfo>, crate::AdapterError> {
+        assert!(
+            filter.app.is_some(),
+            "an id alone must not list every window"
+        );
+        Ok(vec![self.0.clone()])
+    }
+
+    fn window_by_id(
+        &self,
+        id: &str,
+        _deadline: crate::Deadline,
+    ) -> Result<Option<WindowInfo>, crate::AdapterError> {
+        Ok((id == self.0.id).then(|| self.0.clone()))
+    }
+}
+
+impl ActionOps for ByIdAdapter {}
+impl InputOps for ByIdAdapter {}
+impl SystemOps for ByIdAdapter {}
+
+#[test]
+fn a_window_id_without_an_app_asks_the_adapter_for_that_window_only() {
+    let adapter = ByIdAdapter(window("Fixture"));
+    let deadline = crate::Deadline::after(1_000).unwrap();
+
+    let found = resolve_window(&adapter, None, Some("w-1"), deadline).unwrap();
+    let missing = resolve_window(&adapter, None, Some("w-2"), deadline).unwrap_err();
+    let scoped = resolve_window(&adapter, Some("Fixture"), Some("w-1"), deadline).unwrap();
+
+    assert_eq!(found.app, "Fixture");
+    assert_eq!(missing.code(), crate::ErrorCode::WindowNotFound.as_str());
+    assert_eq!(scoped.id, "w-1");
+}

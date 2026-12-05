@@ -59,20 +59,6 @@ pub(crate) fn transient_surface_in_window(
     })
 }
 
-#[cfg(target_os = "macos")]
-fn first_child_with_role_or_subrole(
-    pid: i32,
-    target: &str,
-    deadline: Deadline,
-) -> Result<Option<AXElement>, AdapterError> {
-    let Some(window) = focused_surface_for_pid(pid, deadline)? else {
-        return Ok(None);
-    };
-    first_in_window(&window, deadline, |element| {
-        role_or_subrole_matches(element, target, deadline)
-    })
-}
-
 /// Finds a sheet, popover or alert on this window. A sheet or an alert is the
 /// window or one of its direct children. A popover hangs below the control it
 /// is anchored to, at any depth, so it is searched for through the window.
@@ -84,12 +70,18 @@ pub(crate) fn surface_in_window(
 ) -> Result<Option<AXElement>, AdapterError> {
     match surface {
         SnapshotSurface::Sheet => first_in_window(window, deadline, |element| {
-            role_or_subrole_matches(element, "AXSheet", deadline)
+            Ok(
+                super::surface_kind::element_surface_kind(element, deadline)?
+                    == Some(SnapshotSurface::Sheet),
+            )
         }),
         SnapshotSurface::Popover => popover_in_window(window, deadline),
-        SnapshotSurface::Alert => {
-            first_in_window(window, deadline, |element| is_alert(element, deadline))
-        }
+        SnapshotSurface::Alert => first_in_window(window, deadline, |element| {
+            Ok(
+                super::surface_kind::element_surface_kind(element, deadline)?
+                    == Some(SnapshotSurface::Alert),
+            )
+        }),
         _ => Err(AdapterError::not_supported("window-owned surface")),
     }
 }
@@ -104,13 +96,15 @@ pub(super) fn popover_in_window(
     window: &AXElement,
     deadline: Deadline,
 ) -> Result<Option<AXElement>, AdapterError> {
-    let found = super::app_menu::find_surface_descendant_with(
+    let found = super::surface_search::find_surface_descendant_with(
         window.clone(),
         "window".into(),
-        super::app_menu::ChildExpansion::EveryNode,
+        super::surface_search::ChildExpansion::EveryNode,
         deadline,
         |element, _| {
-            if role_or_subrole_matches(element, "AXPopover", deadline)? {
+            if super::surface_kind::element_surface_kind(element, deadline)?
+                == Some(SnapshotSurface::Popover)
+            {
                 return Ok((true, Vec::new()));
             }
             Ok((
@@ -124,7 +118,7 @@ pub(super) fn popover_in_window(
 }
 
 fn popover_search_error(error: AdapterError) -> AdapterError {
-    if !super::app_menu::is_surface_search_limit(&error) {
+    if !super::surface_search::is_surface_search_limit(&error) {
         return error;
     }
     popover_search_cut()
@@ -161,23 +155,19 @@ fn first_in_window(
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn role_or_subrole_matches(
-    element: &AXElement,
-    target: &str,
-    deadline: Deadline,
-) -> Result<bool, AdapterError> {
-    if surface_read::string(element, "AXRole", deadline)?.as_deref() == Some(target) {
-        return Ok(true);
-    }
-    Ok(surface_read::string(element, "AXSubrole", deadline)?.as_deref() == Some(target))
-}
-
-#[cfg(target_os = "macos")]
 pub(crate) fn sheet_for_pid(
     pid: i32,
     deadline: Deadline,
 ) -> Result<Option<AXElement>, AdapterError> {
-    first_child_with_role_or_subrole(pid, "AXSheet", deadline)
+    let Some(window) = focused_surface_for_pid(pid, deadline)? else {
+        return Ok(None);
+    };
+    first_in_window(&window, deadline, |element| {
+        Ok(
+            super::surface_kind::element_surface_kind(element, deadline)?
+                == Some(SnapshotSurface::Sheet),
+        )
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -202,27 +192,20 @@ pub(crate) fn alert_for_pid(
         windows.insert(0, focused);
     }
     for window in windows {
-        if is_alert(&window, deadline)? {
+        if super::surface_kind::element_surface_kind(&window, deadline)?
+            == Some(SnapshotSurface::Alert)
+        {
             return Ok(Some(window));
         }
         for child in surface_read::elements(&window, "AXChildren", deadline)? {
-            if is_alert(&child, deadline)? {
+            if super::surface_kind::element_surface_kind(&child, deadline)?
+                == Some(SnapshotSurface::Alert)
+            {
                 return Ok(Some(child));
             }
         }
     }
     Ok(None)
-}
-
-#[cfg(target_os = "macos")]
-pub(super) fn is_alert(element: &AXElement, deadline: Deadline) -> Result<bool, AdapterError> {
-    let role = surface_read::string(element, "AXRole", deadline)?;
-    let subrole = surface_read::string(element, "AXSubrole", deadline)?;
-    Ok(matches!(role.as_deref(), Some("AXSheet"))
-        || matches!(
-            subrole.as_deref(),
-            Some("AXDialog" | "AXSystemDialog" | "AXAlert" | "AXSheet")
-        ))
 }
 
 #[cfg(target_os = "macos")]

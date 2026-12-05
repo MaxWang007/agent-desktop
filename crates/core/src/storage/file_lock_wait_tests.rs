@@ -52,12 +52,15 @@ fn three_agents_looping_on_one_lock_take_turns_instead_of_one_repeating() {
     let home = HomeGuard::new();
     let path = lock_path(&home);
     let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let start = std::sync::Arc::new(std::sync::Barrier::new(3));
     #[allow(clippy::needless_collect)]
     let workers: Vec<_> = (0..3_usize)
         .map(|worker| {
             let path = path.clone();
             let order = order.clone();
+            let start = start.clone();
             std::thread::spawn(move || {
+                start.wait();
                 for _ in 0..12 {
                     let lock = FileLock::acquire(&path, Deadline::after(30_000).unwrap(), "loop")
                         .expect("every waiter is eventually served");

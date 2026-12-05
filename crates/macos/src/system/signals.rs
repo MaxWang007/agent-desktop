@@ -16,6 +16,7 @@ pub(crate) fn supported_surfaces_impl() -> Vec<SnapshotSurface> {
         SnapshotSurface::Alert,
         SnapshotSurface::Dock,
         SnapshotSurface::MenuBarExtras,
+        SnapshotSurface::NotificationCenter,
     ]
 }
 

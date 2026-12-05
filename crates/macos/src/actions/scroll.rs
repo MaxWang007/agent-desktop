@@ -23,7 +23,7 @@ pub(crate) fn ax_scroll(
     let scroll_area = find_scroll_area(element, deadline)?;
     let target = scroll_area.as_ref().unwrap_or(element);
     if policy.is_headed() {
-        physical_wheel(target, direction, amount, deadline)?;
+        physical_wheel(target, direction, amount, policy, deadline)?;
         return Ok((StepMechanism::PhysicalSynthetic, false));
     }
     let (bar_attribute, increment_action) = scroll_bar_action(direction);
@@ -305,8 +305,13 @@ fn physical_wheel(
     target: &AXElement,
     direction: &Direction,
     amount: u32,
+    policy: InteractionPolicy,
     deadline: Deadline,
 ) -> Result<(), AdapterError> {
+    policy.require(
+        agent_desktop_core::Effect::CursorMove,
+        "physical wheel scroll",
+    )?;
     let prepared =
         crate::actions::physical_target::PreparedPhysicalTarget::prepare(target, deadline)?;
     let bounds =

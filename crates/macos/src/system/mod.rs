@@ -8,6 +8,7 @@ pub(crate) mod display_work_area;
 pub(crate) mod escape_popup;
 pub(crate) mod focus;
 pub(crate) mod focus_bridge;
+pub(crate) mod interaction_lock_root;
 pub(crate) mod key_dispatch;
 pub(crate) mod launch;
 pub(crate) mod launch_callback_result;

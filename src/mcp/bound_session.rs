@@ -108,7 +108,9 @@ pub(crate) fn end_session(id: &str) {
             .status()
     });
     if !ended.is_ok_and(|status| status.success()) {
-        eprintln!("agent-desktop mcp: could not end session {id}");
+        crate::diagnostic::note(format_args!(
+            "agent-desktop mcp: could not end session {id}"
+        ));
     }
 }
 

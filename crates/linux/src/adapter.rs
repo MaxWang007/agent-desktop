@@ -1,9 +1,9 @@
 use agent_desktop_core::{
     AccessibilityNode, AdapterError, AppInventory, ClipboardContent, ClipboardFormat, Deadline,
-    DragParams, EffectWitness, ElementState, HitTestResult, InputOps, InteractionLease, KeyCombo,
-    LiveElement, MouseEvent, NativeHandle, ObservationOps, ObservationRequest, ObservationRoot,
-    ObservedTree, OperationReport, Point, ProcessIdentity, Rect, RefEntry, SnapshotSurface,
-    SurfaceInfo, TreeOptions, WindowFilter, WindowInfo,
+    DragParams, EffectWitness, ElementState, HitTestResult, InputOps, InteractionLease,
+    InteractionPolicy, KeyCombo, LiveElement, MouseEvent, NativeHandle, ObservationOps,
+    ObservationRequest, ObservationRoot, ObservedTree, OperationReport, Point, ProcessIdentity,
+    Rect, RefEntry, SnapshotSurface, SurfaceInfo, TreeOptions, WindowFilter, WindowInfo,
 };
 
 use crate::system::SharedBus;
@@ -152,6 +152,14 @@ impl ObservationOps for LinuxAdapter {
         crate::tree::get_element_bounds(self.bus(), handle, deadline)
     }
 
+    fn get_insertion_caret(
+        &self,
+        handle: &NativeHandle,
+        deadline: Deadline,
+    ) -> Result<Option<Rect>, AdapterError> {
+        crate::tree::live_read::live_caret::get_insertion_caret(self.bus(), handle, deadline)
+    }
+
     fn observe_pointer(
         &self,
         handle: &NativeHandle,
@@ -277,6 +285,16 @@ impl InputOps for LinuxAdapter {
         lease: &InteractionLease,
     ) -> Result<OperationReport, AdapterError> {
         crate::input::deliver::mouse_event(&event, lease)
+    }
+
+    fn mouse_click_for_window(
+        &self,
+        window_id: &str,
+        event: MouseEvent,
+        policy: InteractionPolicy,
+        lease: &InteractionLease,
+    ) -> Result<OperationReport, AdapterError> {
+        crate::actions::window_click::click_window(self.bus(), window_id, &event, policy, lease)
     }
 
     fn drag(

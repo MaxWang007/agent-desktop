@@ -1,7 +1,7 @@
 use agent_desktop_core::{
     AccessibilityNode, ActionOps, AdapterError, ClipboardContent, ClipboardFormat, Deadline,
-    DragParams, ElementState, InputOps, InteractionLease, KeyCombo, LiveElement, MouseEvent,
-    NativeHandle, ObservationOps, ObservationRequest, ObservationRoot, OperationReport,
+    DragParams, ElementState, InputOps, InteractionLease, InteractionPolicy, KeyCombo, LiveElement,
+    MouseEvent, NativeHandle, ObservationOps, ObservationRequest, ObservationRoot, OperationReport,
     ProcessIdentity, Rect, RefEntry, SnapshotSurface, SurfaceInfo, TreeOptions, WindowFilter,
     WindowInfo,
 };
@@ -334,6 +334,16 @@ impl InputOps for WindowsAdapter {
         let report = OperationReport::pointer_dispatched(&event, false);
         crate::input::mouse::synthesize_mouse(event, lease.deadline())?;
         Ok(report)
+    }
+
+    fn mouse_click_for_window(
+        &self,
+        window_id: &str,
+        event: MouseEvent,
+        policy: InteractionPolicy,
+        lease: &InteractionLease,
+    ) -> Result<OperationReport, AdapterError> {
+        crate::actions::window_click::click_window(window_id, event, policy, lease.deadline())
     }
 
     /// A standalone key edge has no daemon to own the hold across a request

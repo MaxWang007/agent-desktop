@@ -1,3 +1,5 @@
+pub(crate) mod held_keys;
+pub(crate) mod key_plan;
 #[cfg(target_os = "macos")]
 pub(super) mod keyboard_event;
 pub(crate) mod keyboard_layout;
@@ -12,14 +14,8 @@ pub(crate) fn synthesize_key(
     deadline: Deadline,
 ) -> Result<(), AdapterError> {
     tracing::debug!(target_pid, "keyboard: synthesize atomic key press");
-    let key_code = crate::input::keyboard::keyboard_map::key_code(combo)?;
-    crate::input::keyboard::keyboard_event::post_key(
-        key_code,
-        crate::input::mouse::event_flags(&combo.modifiers),
-        target_pid,
-        deadline,
-        (0, 1),
-    )
+    let steps = key_plan::plan_steps(combo)?;
+    keyboard_event::post_key(&steps, target_pid, deadline)
 }
 
 #[cfg(target_os = "macos")]

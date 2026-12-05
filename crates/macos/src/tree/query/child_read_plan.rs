@@ -6,6 +6,7 @@ pub(crate) struct ChildReadPlan {
     boundary_elements: usize,
     logical_depth: Option<u8>,
     max_logical_depth: u8,
+    pub(crate) visible_rows: bool,
 }
 
 impl ChildReadPlan {
@@ -15,6 +16,7 @@ impl ChildReadPlan {
             boundary_elements: max_elements,
             logical_depth: None,
             max_logical_depth: u8::MAX,
+            visible_rows: false,
         }
     }
 
@@ -29,7 +31,13 @@ impl ChildReadPlan {
             boundary_elements,
             logical_depth: Some(logical_depth),
             max_logical_depth,
+            visible_rows: false,
         }
+    }
+
+    pub(crate) fn with_visible_rows(mut self, visible_rows: bool) -> Self {
+        self.visible_rows = visible_rows;
+        self
     }
 
     /// The element count a read may load, paired with whether this call sits

@@ -12,11 +12,11 @@ description: Reference for the wait command, with every mode, the element predic
 agent-desktop wait MS
 agent-desktop wait --element REF [--predicate NAME] [--value TEXT] [--action NAME]
 agent-desktop wait --window TITLE [--app NAME]
-agent-desktop wait --text TEXT [--count N] [--app NAME]
-agent-desktop wait --menu [--app NAME]
-agent-desktop wait --menu-closed [--app NAME]
+agent-desktop wait --text TEXT [--count N] [--app NAME] [--window-id ID]
+agent-desktop wait --menu [--app NAME] [--window-id ID]
+agent-desktop wait --menu-closed [--app NAME] [--window-id ID]
 agent-desktop wait --notification [--text TEXT] [--app NAME]
-agent-desktop wait --surface KIND [--app NAME] [--timeout MS]
+agent-desktop wait --surface KIND [--app NAME] [--window-id ID] [--timeout MS]
 agent-desktop wait --event KIND [--app NAME] [--window TITLE] [--window-id ID]
 ```
 
@@ -29,7 +29,7 @@ agent-desktop wait --event KIND [--app NAME] [--window TITLE] [--window-id ID]
     <tr><td><code>--element REF</code></td><td>none</td><td>Wait until the element behind this qualified ref satisfies <code>--predicate</code>.</td></tr>
     <tr><td><code>--predicate NAME</code></td><td><code>exists</code></td><td><code>exists</code>, <code>enabled</code>, <code>visible</code>, <code>actionable</code>, or <code>value</code>. Requires <code>--element</code>.</td></tr>
     <tr><td><code>--value TEXT</code></td><td>none</td><td>Expected value for <code>--predicate value</code>. Required there and rejected otherwise.</td></tr>
-    <tr><td><code>--action NAME</code></td><td><code>click</code></td><td>For <code>--predicate actionable</code>: <code>click</code>, <code>type</code>, <code>set-value</code>, or <code>clear</code>.</td></tr>
+    <tr><td><code>--action NAME</code></td><td><code>click</code></td><td>Only with <code>--element</code> and <code>--predicate actionable</code>: <code>click</code>, <code>type</code>, <code>set-value</code>, or <code>clear</code>.</td></tr>
     <tr><td><code>--window TITLE</code></td><td>none</td><td>Wait until a window whose title contains this text exists. With <code>--event</code>, it narrows the event to an exact title instead.</td></tr>
     <tr><td><code>--text TEXT</code></td><td>none</td><td>Wait until this text appears in the app's tree. With <code>--notification</code>, it filters notification text instead.</td></tr>
     <tr><td><code>--count N</code></td><td>none</td><td>For <code>--text</code>: wait until exactly N nodes match.</td></tr>
@@ -37,13 +37,13 @@ agent-desktop wait --event KIND [--app NAME] [--window TITLE] [--window-id ID]
     <tr><td><code>--notification</code></td><td>off</td><td>Wait until a new notification arrives.</td></tr>
     <tr><td><code>--surface KIND</code></td><td>none</td><td>Wait until a surface of this kind is open in the app: <code>popover</code>, <code>sheet</code>, <code>alert</code>, <code>menu</code>, or <code>any</code>. A surface that is already open matches at once.</td></tr>
     <tr><td><code>--event KIND</code></td><td>none</td><td>Wait for a lifecycle signal: <code>window-opened</code>, <code>window-closed</code>, <code>app-launched</code>, <code>app-terminated</code>, <code>focus-changed</code>, <code>surface-appeared</code>, or <code>surface-dismissed</code>.</td></tr>
-    <tr><td><code>--window-id ID</code></td><td>none</td><td>Narrow <code>window-opened</code>, <code>window-closed</code>, or <code>focus-changed</code> to one window.</td></tr>
-    <tr><td><code>--app NAME</code></td><td>none</td><td>Scope a window, text, menu, notification, surface, or event wait to one application. Element and time waits ignore it. A surface wait resolves the application once, at the start; without it the uniquely focused window's application is used, and a missing or ambiguous one is <code>APP_NOT_FOUND</code> or <code>AMBIGUOUS_TARGET</code>.</td></tr>
-    <tr><td><code>--timeout MS</code></td><td><code>30000</code></td><td>Timeout for every mode except <code>MS</code>, at most 86400000.</td></tr>
+    <tr><td><code>--window-id ID</code></td><td>none</td><td>With <code>--text</code>, wait in that window; with <code>--menu</code>, <code>--menu-closed</code>, or <code>--surface</code>, scope the wait to the application instance that owns the window; with <code>window-opened</code>, <code>window-closed</code>, or <code>focus-changed</code>, narrow the event to one window.</td></tr>
+    <tr><td><code>--app NAME</code></td><td>none</td><td>Scope a window, text, menu, notification, surface, or event wait to one application. Element and time waits refuse it with <code>INVALID_ARGS</code>. A surface wait resolves the application once, at the start; without it the uniquely focused window's application is used, and a missing or ambiguous one is <code>APP_NOT_FOUND</code> or <code>AMBIGUOUS_TARGET</code>.</td></tr>
+    <tr><td><code>--timeout MS</code></td><td><code>30000</code></td><td>Timeout for every mode except <code>MS</code>, which refuses it with <code>INVALID_ARGS</code>; at most 86400000.</td></tr>
   </tbody>
 </table>
 
-Flags from two modes, or no mode at all, return `INVALID_ARGS`. The wait polls about every 100 ms and wakes early when the platform signals a change. `wait` never changes the application, so a failed wait leaves nothing half-applied; a successful `--text` wait saves a snapshot.
+Flags from two modes, or no mode at all, return `INVALID_ARGS`. `--action` is accepted only beside `--element` and `--predicate actionable`; every other mode refuses it with `INVALID_ARGS`. The wait polls about every 100 ms and wakes early when the platform signals a change. `wait` never changes the application, so a failed wait leaves nothing half-applied; a successful `--text` wait saves a snapshot.
 
 ### Time
 
@@ -240,6 +240,6 @@ A wait that runs out of time returns `TIMEOUT` with `details.kind: "wait_timeout
 }
 ```
 
-Element waits carry `ref` and `last_observed`; text waits carry `text_chars` and `expected_count` but not the text; event waits carry `baseline_counts`; any mode can carry `last_error`. Other errors: `INVALID_ARGS` for a bad mode combination or a bare ref, the ref errors for `--element`, `APP_UNRESPONSIVE` when the app stops answering, and `PERM_DENIED`.
+Element waits carry `ref` and `last_observed`; text waits carry `text_chars` and `expected_count` but not the text; event waits carry `baseline_counts`, and an event wait that times out after taking its baseline sets `details.retryable: false` and omits `recovery`; any mode can carry `last_error`. Other errors: `INVALID_ARGS` for a bad mode combination or a bare ref, the ref errors for `--element`, `APP_UNRESPONSIVE` when the app stops answering, and `PERM_DENIED`.
 
 Platform limits: see [macOS](/desktop/platforms/macos), [Windows](/desktop/platforms/windows), and [Linux](/desktop/platforms/linux).

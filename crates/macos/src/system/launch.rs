@@ -42,7 +42,9 @@ pub(crate) fn launch_app_impl(
                 &initial.iter().map(|app| app.pid).collect::<Vec<_>>(),
             ));
         }
-        LaunchPlan::RefuseArguments => return Err(arguments_cannot_reach(id, &arguments)),
+        LaunchPlan::RefuseProcessInputs => {
+            return Err(inputs_cannot_reach(id, &arguments, options));
+        }
         LaunchPlan::Ambiguous => return Err(before_launch(ambiguous_apps(&initial))),
         LaunchPlan::Attach => {
             let app = initial[0].clone();
@@ -175,12 +177,21 @@ fn launch_target(
 /// running. Process arguments reach an application only as it starts, so
 /// nothing is sent and the caller learns which arguments could not travel.
 #[cfg(target_os = "macos")]
-fn arguments_cannot_reach(id: &str, arguments: &LaunchArguments) -> AdapterError {
+fn inputs_cannot_reach(
+    id: &str,
+    arguments: &LaunchArguments,
+    options: &LaunchOptions,
+) -> AdapterError {
     AdapterError::new(
         ErrorCode::ActionFailed,
-        format!("'{id}' is already running and its arguments can only reach a new process"),
+        format!(
+            "'{id}' is already running and its arguments and environment can only reach a new process"
+        ),
     )
-    .with_details(serde_json::json!({ "arguments": arguments.plain }))
+    .with_details(serde_json::json!({
+        "arguments": arguments.plain,
+        "environment": options.env.keys().collect::<Vec<_>>(),
+    }))
     .with_suggestion(
         "Pass only paths of existing files to open them in the running instance, or close the running instance and launch again.",
     )
@@ -252,7 +263,10 @@ fn matching_apps(id: &str, deadline: Deadline) -> Result<Vec<AppInfo>, AdapterEr
     crate::system::app::app_inventory::stabilize_apps_until(until, || {
         let inventory = super::app::workspace_apps::list_apps_scoped_until(id, None, until)?;
         if inventory.apps.is_empty() {
-            super::app::workspace_apps::require_complete(&inventory.skipped)?;
+            super::app::workspace_apps::require_complete_for(
+                &inventory.skipped,
+                agent_desktop_core::AppInventoryQuery::NameOrAlias(id),
+            )?;
         }
         Ok(inventory.apps)
     })

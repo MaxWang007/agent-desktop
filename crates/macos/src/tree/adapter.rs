@@ -84,6 +84,14 @@ impl ObservationOps for MacOSAdapter {
         crate::system::app::app_inventory::list_windows_until(filter, deadline)
     }
 
+    fn window_by_id(
+        &self,
+        id: &str,
+        deadline: Deadline,
+    ) -> Result<Option<WindowInfo>, AdapterError> {
+        crate::system::window::window_inventory::window_by_id_until(id, deadline)
+    }
+
     fn query_app_inventory(
         &self,
         query: agent_desktop_core::AppInventoryQuery<'_>,
@@ -109,6 +117,25 @@ impl ObservationOps for MacOSAdapter {
         crate::tree::surface_inventory::list_surfaces_for_process(identity, deadline)
     }
 
+    fn surface_window(
+        &self,
+        app: &AppInfo,
+        surface: agent_desktop_core::SnapshotSurface,
+        deadline: Deadline,
+    ) -> Result<Option<WindowInfo>, AdapterError> {
+        crate::tree::surface_window::surface_window_for_app(app, surface, deadline)
+    }
+
+    fn recorded_surface_window(
+        &self,
+        process: agent_desktop_core::ProcessIdentity,
+        window_id: &str,
+        surface: agent_desktop_core::SnapshotSurface,
+        deadline: Deadline,
+    ) -> Result<Option<WindowInfo>, AdapterError> {
+        crate::tree::surface_window::recorded_surface_window(process, window_id, surface, deadline)
+    }
+
     fn surfaces_raised_by(
         &self,
         process: agent_desktop_core::ProcessIdentity,
@@ -119,14 +146,19 @@ impl ObservationOps for MacOSAdapter {
         let mut window = None;
         #[cfg(target_os = "macos")]
         if let Ok(anchor) = ax_element(raised_by) {
+            window = crate::tree::surface_read::element(anchor, "AXWindow", deadline)
+                .ok()
+                .flatten();
+            if window.is_none() && crate::tree::shell_surface::is_status_item(anchor, deadline) {
+                return crate::tree::shell_surface::raised_surfaces_for_status_item(
+                    anchor, process, deadline,
+                );
+            }
             crate::tree::surface_inventory::collect_anchored_surfaces(
                 anchor,
                 deadline,
                 &mut anchored,
             );
-            window = crate::tree::surface_read::element(anchor, "AXWindow", deadline)
-                .ok()
-                .flatten();
         }
         let inventory = match window {
             Some(window) => crate::system::process::process_identity::require_core(&process)

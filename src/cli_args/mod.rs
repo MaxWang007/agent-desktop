@@ -14,6 +14,7 @@ pub(crate) mod drag_target;
 pub(crate) mod interaction;
 pub(crate) mod mouse_wheel;
 pub(crate) mod notifications;
+pub(crate) mod point;
 pub(crate) mod sandbox;
 pub(crate) mod session;
 pub(crate) mod skills;
@@ -22,6 +23,7 @@ pub(crate) mod snapshot_tree;
 pub(crate) mod stdin;
 pub(crate) mod system;
 pub(crate) mod trace;
+pub(crate) mod wait_core;
 
 pub(crate) use snapshot::SnapshotArgs;
 

@@ -37,8 +37,8 @@ agent-desktop skills get desktop   # the agent usage guide compiled into the bin
     <tr><td><a href="/desktop/commands/observation#is"><code>is</code></a></td><td>Check one state of a ref: visible, enabled, checked, focused, expanded, or selected.</td></tr>
     <tr><td><a href="/desktop/commands/observation#screenshot"><code>screenshot</code></a></td><td>Capture an app window or a display as an image.</td></tr>
     <tr><td><a href="/desktop/commands/observation#list-displays"><code>list-displays</code></a></td><td>List displays with bounds, scale factor, and primary flag.</td></tr>
-    <tr><td><a href="/desktop/commands/observation#list-surfaces"><code>list-surfaces</code></a></td><td>List the overlays an app presents now, such as sheets and menus.</td></tr>
-    <tr><td><a href="/desktop/commands/observation#open-system-surface"><code>open-system-surface</code></a></td><td>Raise an OS shell surface and return the window it presents.</td></tr>
+    <tr><td><a href="/desktop/commands/observation#list-surfaces"><code>list-surfaces</code></a></td><td>List the open menus and overlay or panel surfaces an app presents now, such as sheets, popovers, alerts, and system panels.</td></tr>
+    <tr><td><a href="/desktop/commands/observation#open-system-surface"><code>open-system-surface</code></a></td><td>Open an OS shell surface and return the window it presents. On macOS, opens Notification Center only.</td></tr>
     <tr><th colSpan="2">Interaction</th></tr>
     <tr><td><a href="/desktop/commands/interaction#click"><code>click</code></a></td><td>Activate an element with its primary action.</td></tr>
     <tr><td><a href="/desktop/commands/interaction#double-click"><code>double-click</code></a></td><td>Double-click an element. Usually needs <code>--headed</code>.</td></tr>
@@ -65,7 +65,7 @@ agent-desktop skills get desktop   # the agent usage guide compiled into the bin
     <tr><td><a href="/desktop/commands/mouse#hover"><code>hover</code></a></td><td>Move the cursor to an element's center or to coordinates. Needs <code>--headed</code>.</td></tr>
     <tr><td><a href="/desktop/commands/mouse#drag"><code>drag</code></a></td><td>Drag from one element or point to another. Needs <code>--headed</code>.</td></tr>
     <tr><td><a href="/desktop/commands/mouse#mouse-move"><code>mouse-move</code></a></td><td>Move the cursor to screen coordinates. Needs <code>--headed</code>.</td></tr>
-    <tr><td><a href="/desktop/commands/mouse#mouse-click"><code>mouse-click</code></a></td><td>Click at screen coordinates. Needs <code>--headed</code>.</td></tr>
+    <tr><td><a href="/desktop/commands/mouse#mouse-click"><code>mouse-click</code></a></td><td>Click at screen coordinates (needs <code>--headed</code>) or at a window-relative point with <code>--window-id</code> and <code>--window-xy</code> (headless, macOS, Windows and Linux).</td></tr>
     <tr><td><a href="/desktop/commands/mouse#mouse-down"><code>mouse-down</code></a></td><td>Reserved. Fails closed instead of pressing a button.</td></tr>
     <tr><td><a href="/desktop/commands/mouse#mouse-up"><code>mouse-up</code></a></td><td>Reserved. Fails closed instead of releasing a button.</td></tr>
     <tr><td><a href="/desktop/commands/mouse#mouse-wheel"><code>mouse-wheel</code></a></td><td>Scroll the mouse wheel at screen coordinates. Needs <code>--headed</code>.</td></tr>

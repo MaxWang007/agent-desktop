@@ -5,7 +5,7 @@ use crate::{
     context::CommandContext,
     refs::RefEntry,
     tree::element_state::ElementState,
-    tree::state::{self, CHECKED, EXPANDED, FOCUSED, SELECTED, VisibilityEvidence},
+    tree::state::{self, CHECKED, FOCUSED, SELECTED, VisibilityEvidence},
 };
 use serde_json::{Value, json};
 
@@ -77,12 +77,12 @@ pub fn execute(
         ),
         IsProperty::Expanded => (
             crate::tree::roles::is_expandable_role(&entry.identity.role)
-                || state::has_state(&state.states, EXPANDED)
+                || state::expansion(&state.states).is_some()
                 || crate::actions::capability::contains_any(
                     &entry.capabilities.available_actions,
                     crate::actions::capability::EXPANDED_APPLICABILITY,
                 ),
-            state::has_state(&state.states, EXPANDED),
+            state::expansion(&state.states) == Some(true),
         ),
         IsProperty::Selected => (true, state::has_state(&state.states, SELECTED)),
     };

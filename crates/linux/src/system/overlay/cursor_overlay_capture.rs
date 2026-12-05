@@ -1,9 +1,11 @@
-use agent_desktop_core::{AdapterError, Deadline, FileLock};
+use agent_desktop_core::{AdapterError, Deadline};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt, MapState, Window};
 use x11rb::rust_connection::RustConnection;
 
 use super::{checked, connect, error, is_overlay, replied};
+use x11rb::errors::ReplyError;
+use x11rb::protocol::ErrorKind;
 
 struct Hidden {
     connection: RustConnection,
@@ -35,7 +37,10 @@ impl Hidden {
 
     fn restore(&mut self) -> Result<(), AdapterError> {
         for window in &self.windows {
-            checked(self.connection.map_window(*window))?;
+            match self.connection.map_window(*window).map_err(error)?.check() {
+                Err(ReplyError::X11Error(refusal)) if refusal.error_kind == ErrorKind::Window => {}
+                outcome => outcome.map_err(error)?,
+            }
         }
         self.windows.clear();
         Ok(())
@@ -56,12 +61,7 @@ pub(crate) fn with_hidden<T>(
     deadline: Deadline,
     capture: impl FnOnce() -> Result<T, AdapterError>,
 ) -> Result<T, AdapterError> {
-    let root = agent_desktop_core::session::agent_desktop_dir().map_err(error)?;
-    let _lock = FileLock::acquire(
-        &root.join(".x11-cursor.lock"),
-        deadline,
-        "cursor overlay capture",
-    )?;
+    let _lock = super::exclusive(deadline, "cursor overlay capture")?;
     let display = display.to_owned();
     let (ready, readiness) = std::sync::mpsc::channel();
     let (resume, resumed) = std::sync::mpsc::channel::<()>();

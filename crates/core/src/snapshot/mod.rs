@@ -48,7 +48,7 @@ pub fn build(
 ) -> Result<SnapshotResult, AppError> {
     let owners =
         surface_target::resolve_owners(adapter, app_name, window_id, opts.surface, deadline)?;
-    build_for_owners(adapter, opts, owners, deadline)
+    build_for_owners(adapter, opts, owners, deadline, false)
 }
 
 pub(crate) fn build_for_owners(
@@ -56,13 +56,14 @@ pub(crate) fn build_for_owners(
     opts: &TreeOptions,
     owners: Vec<SnapshotOwner>,
     deadline: crate::Deadline,
+    visible_rows: bool,
 ) -> Result<SnapshotResult, AppError> {
     let (owner, capture) = window_capture::first_surface_owner(owners, |owner| match owner {
         SnapshotOwner::Application(app) => {
-            window_capture::capture_application(adapter, opts, app, opts.surface, deadline)
+            window_capture::capture_application(adapter, opts, app, deadline, visible_rows)
         }
         SnapshotOwner::Window(window) => {
-            window_capture::capture_window(adapter, opts, window, deadline)
+            window_capture::capture_window(adapter, opts, window, deadline, visible_rows)
         }
     })?;
     let identity_unproven = capture.identity_unproven.clone();
@@ -174,13 +175,15 @@ pub fn run_with_context(
     context: &CommandContext,
     timeout_ms: u64,
 ) -> Result<SnapshotResult, AppError> {
-    let mut result = build(
+    let deadline = crate::Deadline::after(timeout_ms)?;
+    let owners = surface_target::resolve_owners(
         adapter,
-        opts,
         target.app_name,
         target.window_id,
-        crate::Deadline::after(timeout_ms)?,
+        opts.surface,
+        deadline,
     )?;
+    let mut result = build_for_owners(adapter, opts, owners, deadline, true)?;
     let store = RefStore::for_session(context.session_id())?;
     let snapshot_id = result.save_refmap(&store)?;
     trace_artifacts::copy_refmap_if_full(context, &store, &snapshot_id, &result.refmap)?;

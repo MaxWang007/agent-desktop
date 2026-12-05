@@ -284,7 +284,7 @@ fn write_line(out: &Mutex<std::io::Stdout>, message: &Value) {
         .and_then(|()| out.flush())
         .is_err()
     {
-        eprintln!("agent-desktop mcp: failed to write to stdout");
+        crate::diagnostic::note("agent-desktop mcp: failed to write to stdout");
     }
 }
 

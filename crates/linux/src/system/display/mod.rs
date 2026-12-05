@@ -1,8 +1,8 @@
 use agent_desktop_core::{AdapterError, Deadline, DisplayInfo, ErrorCode, Rect};
 
-use super::x11::{self, MonitorFault, MonitorReader, MonitorSource, X11Monitor};
+use super::x11::{MonitorFault, X11Monitor};
+use crate::system::display::backend::LogicalMonitor;
 use crate::system::display::display_cause::Cause;
-use crate::system::display::display_mutter::LogicalMonitor;
 use crate::system::display::display_server::{DisplayServer, session_server};
 use crate::system::display::display_unavailable::Unavailable;
 
@@ -12,8 +12,8 @@ fn wayland_missing() -> AdapterError {
         "Displays cannot be listed on this Wayland session",
     )
     .with_suggestion(
-        "Run under GNOME, whose compositor answers the Mutter DisplayConfig \
-         interface; no other Wayland display source is measured",
+        "Run under a compositor that answers the Mutter DisplayConfig interface, \
+         or the wl_output and xdg_output protocols",
     )
 }
 
@@ -153,14 +153,19 @@ pub(crate) fn decide_x11(
     decide(server, Some(monitors?), mutter.unwrap_or(None))
 }
 
-/// The displays of a Wayland session as Mutter lists them, with no look at the
-/// environment: a caller that already chose the Wayland route asks here.
+/// Lists the displays of `server` through its first answering backend. A
+/// session no backend answers for is the error `decide` names for it.
+fn list_for(server: DisplayServer, deadline: Deadline) -> Result<Vec<DisplayInfo>, AdapterError> {
+    match backend::displays(&server, deadline)? {
+        Some(displays) => Ok(displays),
+        None => decide(server, None, None),
+    }
+}
+
+/// The displays of a Wayland session, with no look at the environment: a
+/// caller that already chose the Wayland route asks here.
 pub(crate) fn list_wayland_displays(deadline: Deadline) -> Result<Vec<DisplayInfo>, AdapterError> {
-    decide(
-        DisplayServer::Wayland,
-        None,
-        display_mutter::logical_monitors(deadline)?,
-    )
+    list_for(DisplayServer::Wayland, deadline)
 }
 
 /// Lists the session's displays. On X11 the monitor list comes from RandR
@@ -168,31 +173,17 @@ pub(crate) fn list_wayland_displays(deadline: Deadline) -> Result<Vec<DisplayInf
 /// answers; on Wayland Mutter is the only measured source and a session
 /// without it is `PLATFORM_NOT_SUPPORTED`.
 pub(crate) fn list_displays(deadline: Deadline) -> Result<Vec<DisplayInfo>, AdapterError> {
-    match session_server() {
-        DisplayServer::Wayland => list_wayland_displays(deadline),
-        DisplayServer::X11(display) => {
-            let pending = x11::start(|| MonitorReader.read());
-            let mutter =
-                display_mutter::logical_monitors_within(deadline, display_mutter::OPTIONAL_SLICE);
-            let monitors = match pending.finish(deadline) {
-                Some(Ok(list)) => Ok(list),
-                Some(Err(fault)) => Err(fault_error(&display, Some(fault))),
-                None => Err(fault_error(&display, None)),
-            };
-            decide_x11(DisplayServer::X11(display), monitors, mutter)
-        }
-        server @ DisplayServer::Unavailable(_) => decide(server, None, None),
-    }
+    list_for(session_server(), deadline)
 }
 
 #[cfg(test)]
 #[path = "display_tests.rs"]
 mod tests;
 
+pub(super) mod backend;
 pub(crate) mod display_cause;
 pub(crate) mod display_env;
 pub(super) mod display_error;
-pub(super) mod display_mutter;
 pub(super) mod display_probe;
 pub(crate) mod display_reach;
 pub(crate) mod display_server;

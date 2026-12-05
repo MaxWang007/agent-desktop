@@ -1,5 +1,5 @@
 use crate::{
-    AdapterError, AppError, Deadline, DeliverySemantics, DisplayInfo, ErrorCode, Point, Rect,
+    AdapterError, AppError, Deadline, DeliverySemantics, DisplayInfo, ErrorCode, Point,
     actionability, adapter::PlatformAdapter, commands::helpers::load_ref_entry,
     context::CommandContext,
 };
@@ -112,14 +112,7 @@ pub(crate) fn focus_for_physical_input(
 pub(crate) fn point_on_any_display(point: &Point, displays: &[DisplayInfo]) -> bool {
     displays
         .iter()
-        .any(|display| rect_contains(&display.bounds, point))
-}
-
-fn rect_contains(rect: &Rect, point: &Point) -> bool {
-    point.x >= rect.x
-        && point.x < rect.x + rect.width
-        && point.y >= rect.y
-        && point.y < rect.y + rect.height
+        .any(|display| display.bounds.contains(point))
 }
 
 /// Refuses a pointer aim outside every display before any input is sent. A

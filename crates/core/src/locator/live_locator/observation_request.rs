@@ -33,6 +33,11 @@ pub struct ObservationMode {
     /// truncated containers are annotated with `children_count` rather than
     /// descended into.
     pub skeleton: bool,
+    /// Only the snapshot of a whole window or application sets it. The
+    /// adapter then reads the visible rows of a long table and reports the
+    /// total in `children_count`. A drill-down, a locator and a ref proof must
+    /// see every row, so none of them sets it.
+    pub visible_rows: bool,
     /// The caller will pass Chromium's `--force-renderer-accessibility`
     /// (via the `--force-electron-a11y` CLI flag), so the adapter should not
     /// guess at guidance; it returns the tree it observed.
@@ -90,6 +95,7 @@ impl ObservationRequest {
             budget: ObservationBudget::default(),
             observation_mode: ObservationMode {
                 skeleton: options.skeleton,
+                visible_rows: false,
                 force_renderer_accessibility: options.force_renderer_accessibility,
                 identity_only: false,
             },
@@ -181,3 +187,7 @@ impl ObservationRequest {
         self
     }
 }
+
+#[cfg(test)]
+#[path = "observation_request_tests.rs"]
+mod tests;

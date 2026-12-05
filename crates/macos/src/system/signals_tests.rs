@@ -15,6 +15,7 @@ fn supported_surfaces_are_only_the_implemented_macos_contract() {
             SnapshotSurface::Alert,
             SnapshotSurface::Dock,
             SnapshotSurface::MenuBarExtras,
+            SnapshotSurface::NotificationCenter,
         ]
     );
 }

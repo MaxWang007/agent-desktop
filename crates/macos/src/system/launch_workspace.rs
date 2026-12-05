@@ -23,6 +23,9 @@ pub(crate) fn open(
         "documents": arguments.documents,
         "environment": options.env,
         "activates": options.activate,
+        "require_fresh": !options.attach_if_running
+            || !arguments.plain.is_empty()
+            || !options.env.is_empty(),
         "prompts": false,
         "substitution": false,
     }))

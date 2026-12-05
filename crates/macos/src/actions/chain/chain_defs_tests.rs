@@ -1,7 +1,7 @@
 use agent_desktop_core::{ChainRung, Deadline, Effect, InteractionPolicy, StepMechanism};
 
 use super::{
-    cell_rungs, clear_rungs, click_rungs, collapse_rungs, expand_rungs, focus_rungs,
+    ClickTarget, cell_rungs, clear_rungs, click_rungs, collapse_rungs, expand_rungs, focus_rungs,
     multi_click_rungs, right_click_rungs, scroll_to_rungs, semantic_click_rungs, set_value_rungs,
 };
 use crate::actions::chain::ChainContext;
@@ -34,7 +34,7 @@ fn a_click_tries_the_physical_click_first_and_declares_the_foreground_it_takes()
     let element = AXElement(std::ptr::null_mut());
     let ctx = context();
 
-    let rungs = click_rungs(&element, &ctx, false);
+    let rungs = click_rungs(&element, &ctx, ClickTarget::Standard);
 
     assert_eq!(
         labels(&rungs),
@@ -53,13 +53,13 @@ fn a_click_tries_the_physical_click_first_and_declares_the_foreground_it_takes()
 }
 
 #[test]
-fn a_native_menu_click_is_the_single_semantic_press() {
+fn a_native_menu_click_presses_then_shows_the_menu_then_opens() {
     let element = AXElement(std::ptr::null_mut());
     let ctx = context();
 
-    let rungs = click_rungs(&element, &ctx, true);
+    let rungs = click_rungs(&element, &ctx, ClickTarget::NativeMenu);
 
-    assert_eq!(labels(&rungs), ["AXPress"]);
+    assert_eq!(labels(&rungs), ["AXPress", "AXShowMenu", "AXOpen"]);
     assert_semantic(&rungs);
 }
 

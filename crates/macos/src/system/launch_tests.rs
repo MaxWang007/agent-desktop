@@ -42,11 +42,16 @@ fn plain_arguments_for_a_running_instance_are_refused_with_nothing_sent() {
         plain: vec!["--flag".into()],
     };
 
-    let error = arguments_cannot_reach("Fixture", &arguments);
+    let mut options = LaunchOptions::default();
+    options.env.insert("KEY".into(), "value".into());
+
+    let error = inputs_cannot_reach("Fixture", &arguments, &options);
 
     assert_eq!(error.code, ErrorCode::ActionFailed);
     assert_eq!(error.disposition, DeliverySemantics::not_delivered());
-    assert_eq!(error.details.expect("details")["arguments"][0], "--flag");
+    let details = error.details.expect("details");
+    assert_eq!(details["arguments"][0], "--flag");
+    assert_eq!(details["environment"][0], "KEY");
 }
 
 #[test]

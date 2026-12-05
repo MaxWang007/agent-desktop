@@ -287,20 +287,20 @@ fn explicit_trace_appends_are_cross_process_atomic_with_one_meta() {
         "agent-desktop-cross-process-trace-{}.jsonl",
         crate::refs::new_snapshot_id()
     ));
-    let mut children = Vec::new();
-    for _ in 0..2 {
-        children.push(
+    let children: Vec<_> = (0..2)
+        .map(|_| {
             std::process::Command::new(std::env::current_exe().unwrap())
-                .arg("--exact")
-                .arg("trace::tests::cross_process_writer_helper")
-                .arg("--nocapture")
+                .args(["cross_process_writer_helper", "--nocapture"])
                 .env("AGENT_DESKTOP_TRACE_HELPER_PATH", &path)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
                 .spawn()
-                .unwrap(),
-        );
-    }
-    for child in &mut children {
-        assert!(child.wait().unwrap().success());
+                .unwrap()
+        })
+        .collect();
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{}", output.stderr.escape_ascii());
     }
 
     let body = fs::read_to_string(&path).unwrap();

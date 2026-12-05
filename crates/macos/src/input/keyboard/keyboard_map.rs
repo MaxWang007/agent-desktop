@@ -30,7 +30,10 @@ pub(crate) fn punctuation(key: &str) -> Option<char> {
 /// code, and it runs before the key is posted, so the name the blocked-shortcut
 /// policy compares is the character the application receives.
 pub(crate) fn key_code(combo: &KeyCombo) -> Result<u16, AdapterError> {
-    let command_held = combo.modifiers.contains(&Modifier::Meta);
+    let command_held = combo
+        .modifiers
+        .iter()
+        .any(|modifier| modifier.generic() == Modifier::Meta);
     code_in_layout(&combo.key, command_held, |symbol| {
         crate::input::keyboard::keyboard_layout::code_for_symbol(symbol, command_held)
     })

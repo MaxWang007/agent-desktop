@@ -16,6 +16,7 @@ pub(crate) mod process_check;
 pub(crate) mod scroll;
 pub(crate) mod select;
 pub(crate) mod toggle_state;
+pub(crate) mod window_click;
 pub(crate) mod write;
 
 pub(crate) use dispatch::{execute_action, refuse_before_scroll};

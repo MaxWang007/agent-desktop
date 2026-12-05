@@ -9,6 +9,36 @@ from unittest import mock
 from json_tool import command_delivered_mechanism, command_get, run_bounded
 
 
+def run_with_ready_descendant(command, timeout_seconds):
+    start = time.perf_counter()
+    ready = None
+    output = bytearray()
+
+    def read(fd, size):
+        nonlocal ready
+        data = os.read(fd, size)
+        if ready is None:
+            output.extend(data)
+            if b"child=" in output and b"\n" in output:
+                ready = time.perf_counter()
+        return data
+
+    def clock():
+        now = time.perf_counter()
+        if ready is not None:
+            return start + (now - ready)
+        return start if now - start < 30 else now
+
+    with (
+        mock.patch("bounded_process.os", wraps=os) as process_os,
+        mock.patch("bounded_process.time", wraps=time) as process_time,
+    ):
+        process_os.environ = os.environ
+        process_os.read.side_effect = read
+        process_time.perf_counter.side_effect = clock
+        return run_bounded(command, timeout_seconds=timeout_seconds, max_capture_bytes=1024)
+
+
 class RunBoundedTests(unittest.TestCase):
     def test_delivered_mechanism_reports_the_first_successful_step(self):
         payload = {
@@ -85,7 +115,7 @@ class RunBoundedTests(unittest.TestCase):
     def test_descendant_holding_output_pipe_cannot_extend_the_deadline(self):
         descendant_pid = None
         try:
-            result = run_bounded(
+            result = run_with_ready_descendant(
                 [
                     sys.executable,
                     "-c",
@@ -94,10 +124,9 @@ class RunBoundedTests(unittest.TestCase):
                     "print(f'ready child={child.pid}', flush=True); time.sleep(30)",
                 ],
                 timeout_seconds=0.2,
-                max_capture_bytes=1024,
             )
 
-            self.assertEqual(result.returncode, 124)
+            self.assertEqual(result.returncode, 124, result.stderr)
             self.assertTrue(result.timed_out)
             self.assertIn("ready", result.stdout)
             self.assertLess(result.wall_ms, 2000)
@@ -132,11 +161,12 @@ class RunBoundedTests(unittest.TestCase):
             "time.sleep(30)"
         )
         try:
-            result = run_bounded(
+            result = run_with_ready_descendant(
                 [sys.executable, "-c", leader, child],
                 timeout_seconds=0.3,
-                max_capture_bytes=1024,
             )
+            self.assertEqual(result.returncode, 124, result.stderr)
+            self.assertTrue(result.timed_out)
             child_pid = int(result.stdout.split("child=", 1)[1].splitlines()[0])
             deadline = time.monotonic() + 1
             while time.monotonic() < deadline:

@@ -8,8 +8,8 @@ use crate::tree::vocabulary::role_numbers::{
     RADIO_MENU_ITEM, TOGGLE_BUTTON,
 };
 use crate::tree::vocabulary::state_bits::{
-    CHECKABLE, CHECKED, ENABLED, FOCUSED, INDETERMINATE, INVALID_ENTRY, PRESSED, READ_ONLY,
-    REQUIRED, SENSITIVE, SHOWING, StateBits,
+    CHECKABLE, CHECKED, ENABLED, EXPANDABLE, EXPANDED, FOCUSED, INDETERMINATE, INVALID_ENTRY,
+    PRESSED, READ_ONLY, REQUIRED, SENSITIVE, SHOWING, StateBits,
 };
 
 const GROUP: u32 = 39;
@@ -115,4 +115,18 @@ fn state_mapping_boundaries() {
         &[SENSITIVE, INDETERMINATE],
         state::INDETERMINATE
     ));
+}
+
+#[test]
+fn an_expandable_node_reports_expanded_or_collapsed_and_others_neither() {
+    let reported = |bits: &[u32]| {
+        (
+            has(GROUP, bits, state::EXPANDED),
+            has(GROUP, bits, state::COLLAPSED),
+        )
+    };
+    assert_eq!(reported(&[EXPANDABLE, EXPANDED]), (true, false));
+    assert_eq!(reported(&[EXPANDABLE]), (false, true));
+    assert_eq!(reported(&[EXPANDED]), (true, false));
+    assert_eq!(reported(&[ENABLED]), (false, false));
 }

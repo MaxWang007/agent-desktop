@@ -2,6 +2,8 @@ use agent_desktop_core::{
     AdapterError, Deadline, ErrorCode, EvidenceRequirements, LocatorEvidence, LocatorField,
 };
 
+use super::select_owner::{collection_owner, incomplete};
+
 pub(crate) fn collection_target(
     element: &crate::tree::AXElement,
     root: &crate::tree::AXElement,
@@ -25,48 +27,6 @@ pub(crate) fn collection_target(
         },
         crate::tree::properties::capabilities::same_element,
     )
-}
-
-fn collection_owner<T: Clone>(
-    element: &T,
-    root: &T,
-    named: bool,
-    mut read: impl FnMut(&T) -> Result<(Option<String>, Option<T>), AdapterError>,
-    same: impl Fn(&T, &T) -> bool,
-) -> Result<Option<T>, AdapterError> {
-    let mut selectable = None;
-    let mut row = None;
-    let mut current = element.clone();
-    for _ in 0..8 {
-        if same(&current, root) {
-            return Ok(row.or(selectable));
-        }
-        let (role, parent) = read(&current)?;
-        if row.is_none() && role.as_deref() == Some("AXRow") {
-            row = Some(current.clone());
-        }
-        if role.as_deref().is_some_and(|role| {
-            super::container_select::role_activates_by_selection(
-                crate::tree::roles::ax_role_to_str(role),
-            )
-        }) {
-            selectable.get_or_insert_with(|| current.clone());
-        } else if named
-            && selectable.is_none()
-            && same(&current, element)
-            && !matches!(
-                role.as_deref(),
-                Some("AXTextField" | "AXTextArea" | "AXSecureTextField")
-            )
-        {
-            selectable = Some(current.clone());
-        }
-        let Some(parent) = parent else {
-            return Err(incomplete("owner_parent_missing"));
-        };
-        current = parent;
-    }
-    Err(incomplete("owner_depth_limit"))
 }
 
 fn text_value_matches(
@@ -237,17 +197,6 @@ fn decide(verdict: NameVerdict, actions: &LocatorField<Vec<String>>) -> Result<b
     }
 }
 
-fn incomplete(phase: &str) -> AdapterError {
-    AdapterError::new(
-        ErrorCode::AppUnresponsive,
-        "Selection candidate evidence was incomplete",
-    )
-    .with_details(
-        serde_json::json!({ "kind": "selection_evidence", "phase": phase, "complete": false }),
-    )
-    .with_disposition(agent_desktop_core::DeliverySemantics::not_delivered())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,6 +225,14 @@ mod tests {
         assert_eq!(owner(&["AXTextField", "AXOutline"], false).unwrap(), None);
         assert_eq!(owner(&["AXTextField", "AXOutline"], true).unwrap(), None);
         assert_eq!(owner(&["AXButton", "AXList"], true).unwrap(), Some(0));
+        assert_eq!(
+            owner(&["AXTextField", "AXGroup", "AXList"], false).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            owner(&["AXTextField", "AXGroup", "AXList"], true).unwrap(),
+            None
+        );
         assert_eq!(
             owner(&["AXRow", "AXRow", "AXOutline"], true).unwrap(),
             Some(0)

@@ -80,7 +80,7 @@ fn wait_args_batch_json_flat_event_payload_deserializes_into_flattened_group() {
     assert_eq!(args.event.event.as_deref(), Some("app-launched"));
     assert_eq!(args.event.window_id.as_deref(), Some("w-7"));
     assert!(args.mode.element.is_none());
-    assert_eq!(args.timeout, 30000);
+    assert_eq!(args.timeout, None);
 }
 
 /// The three-way sibling flatten (`mode`/`event`/`predicate`) must still
@@ -132,5 +132,40 @@ fn window_mutation_args_accept_window_ids() {
 
     assert_eq!(resize.scope.window_id.as_deref(), Some("w-42"));
     assert_eq!(move_window.scope.window_id.as_deref(), Some("w-42"));
-    assert_eq!(minimize.scope.window_id.as_deref(), Some("w-42"));
+    assert_eq!(minimize.window_id.as_deref(), Some("w-42"));
+}
+
+#[test]
+fn app_is_named_by_position_or_flag_on_every_app_command() {
+    let named = |args: &[&str]| match args[0] {
+        "launch" => LaunchArgs::try_parse_from(args).map(|parsed| parsed.target.name()),
+        "close-app" => CloseAppArgs::try_parse_from(args).map(|parsed| parsed.target.name()),
+        _ => AppRefArgs::try_parse_from(args).map(|parsed| parsed.target.name()),
+    };
+    for command in ["launch", "close-app", "minimize", "maximize", "restore"] {
+        assert_eq!(named(&[command, "X"]).unwrap().as_deref(), Some("X"));
+        assert_eq!(
+            named(&[command, "--app", "X"]).unwrap().as_deref(),
+            Some("X")
+        );
+        assert!(named(&[command, "X", "--app", "Y"]).is_err());
+    }
+    assert!(named(&["launch"]).is_err());
+    assert!(named(&["close-app"]).is_err());
+    assert!(named(&["restore"]).unwrap().is_none());
+}
+
+#[test]
+fn batch_json_names_the_app_with_the_app_key_and_requires_one_to_act() {
+    let close: CloseAppArgs =
+        serde_json::from_value(serde_json::json!({ "app": "X", "force": true })).unwrap();
+    assert_eq!(close.target.name().as_deref(), Some("X"));
+    assert!(
+        serde_json::from_value::<CloseAppArgs>(serde_json::json!({ "app_flag": "X" })).is_err()
+    );
+    let missing: LaunchArgs = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(
+        missing.target.required("launch").unwrap_err().code(),
+        "INVALID_ARGS"
+    );
 }

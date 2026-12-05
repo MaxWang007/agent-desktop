@@ -84,17 +84,17 @@ pub(crate) fn execute_ref_action_with_context(
     request: ActionRequest,
     context: &CommandContext,
 ) -> Result<Value, AppError> {
-    execute_ref_action_landing(args, adapter, request, context).map(|(value, _)| value)
+    execute_ref_action_landing(args, adapter, request, context).map(|(value, _, _)| value)
 }
 
-/// Runs a ref action and returns the element it landed on beside its result,
-/// for a caller that keeps acting on that element.
+/// Runs a ref action and returns the element it landed on and the ref entry it
+/// resolved beside its result, for a caller that keeps acting on that element.
 pub(crate) fn execute_ref_action_landing(
     args: RefArgs,
     adapter: &dyn PlatformAdapter,
     request: ActionRequest,
     context: &CommandContext,
-) -> Result<(Value, crate::adapter::NativeHandle), AppError> {
+) -> Result<(Value, crate::adapter::NativeHandle, RefEntry), AppError> {
     let request = request.with_timeout_ms(args.timeout_ms);
     validate_post_action_wait(context)?;
     if request.policy.is_headed() && request.action.headed_focus().uses_cursor() {
@@ -146,7 +146,7 @@ pub(crate) fn execute_ref_action_landing(
         ),
         &landing.pre,
     );
-    outcome.map(|value| (value, landing.handle))
+    outcome.map(|value| (value, landing.handle, entry))
 }
 
 pub(crate) fn apply_post_action_wait(

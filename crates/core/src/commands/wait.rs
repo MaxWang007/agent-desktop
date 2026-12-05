@@ -18,9 +18,6 @@ use crate::{
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
-use crate::commands::wait_mode::validate_wait_mode;
-
 #[derive(Clone)]
 pub struct WaitArgs {
     pub mode: WaitModeArgs,

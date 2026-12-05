@@ -1,6 +1,7 @@
 use agent_desktop_core::{AdapterError, DeliverySemantics, ErrorCode, Modifier};
 
 use super::key_lookup::KeyLookup;
+use super::key_names::modifier_keysym;
 
 const SHIFT_ROW: usize = 0;
 const CONTROL_ROW: usize = 2;
@@ -121,19 +122,28 @@ impl Keymap {
         })
     }
 
+    /// A side-specific modifier takes the keycode that carries its own keysym,
+    /// since one modifier row holds both sides. A generic modifier takes the
+    /// row's first keycode, as before.
     pub(crate) fn modifier_code(&self, modifier: &Modifier) -> Option<u8> {
-        let row = match modifier {
-            Modifier::Shift => SHIFT_ROW,
-            Modifier::Ctrl => CONTROL_ROW,
-            Modifier::Alt => ALT_ROW,
-            Modifier::Meta => SUPER_ROW,
-        };
         let width = usize::from(self.modifier_codes_per_modifier);
-        self.modifier_codes
+        let row = modifier_row(modifier);
+        let codes: Vec<u8> = self
+            .modifier_codes
             .get(row * width..(row + 1) * width)?
             .iter()
             .copied()
-            .find(|code| *code != 0)
+            .filter(|code| *code != 0)
+            .collect();
+        if modifier.is_side_specific() {
+            let keysym = modifier_keysym(modifier);
+            codes.into_iter().find(|code| {
+                self.keysyms_of(*code)
+                    .is_some_and(|keysyms| keysyms.contains(&keysym))
+            })
+        } else {
+            codes.first().copied()
+        }
     }
 
     pub(crate) fn spare_keycodes(&self, wanted: usize) -> Vec<u8> {
@@ -152,6 +162,15 @@ impl Keymap {
         }
         let start = usize::from(keycode).checked_sub(usize::from(self.min_keycode))? * width;
         self.keysyms.get(start..start + width).map(<[u32]>::to_vec)
+    }
+}
+
+fn modifier_row(modifier: &Modifier) -> usize {
+    match modifier.generic() {
+        Modifier::Shift => SHIFT_ROW,
+        Modifier::Ctrl => CONTROL_ROW,
+        Modifier::Alt => ALT_ROW,
+        _ => SUPER_ROW,
     }
 }
 

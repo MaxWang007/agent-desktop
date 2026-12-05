@@ -1,4 +1,5 @@
-//! A session-scoped X11 overlay retained by the server between adapter calls.
+//! The X11 cursor overlay: windows drawn by the renderer process of the
+//! display.
 use x11rb::connection::Connection;
 use x11rb::cookie::{Cookie, VoidCookie};
 use x11rb::errors::ConnectionError;
@@ -9,6 +10,8 @@ use x11rb::x11_utils::TryParse;
 
 use agent_desktop_core::{AdapterError, CursorOverlayControl, Deadline, FileLock};
 
+use crate::system::display::route::Route;
+
 #[path = "cursor_overlay_capture.rs"]
 mod capture;
 #[path = "cursor_overlay_draw.rs"]
@@ -17,25 +20,26 @@ mod draw;
 mod visual;
 
 pub(crate) use capture::with_hidden;
+pub(super) use draw::{Overlay, Shape};
 
-fn error(detail: impl std::fmt::Display) -> AdapterError {
+pub(super) fn error(detail: impl std::fmt::Display) -> AdapterError {
     AdapterError::internal("The X11 cursor overlay could not be updated")
         .with_platform_detail(detail.to_string())
 }
 
-fn checked(
+pub(super) fn checked(
     request: Result<VoidCookie<'_, RustConnection>, ConnectionError>,
 ) -> Result<(), AdapterError> {
     request.map_err(error)?.check().map_err(error)
 }
 
-fn replied<R: TryParse>(
+pub(super) fn replied<R: TryParse>(
     request: Result<Cookie<'_, RustConnection, R>, ConnectionError>,
 ) -> Result<R, AdapterError> {
     request.map_err(error)?.reply().map_err(error)
 }
 
-fn connect(display: &str) -> Result<(RustConnection, usize), AdapterError> {
+pub(super) fn connect(display: &str) -> Result<(RustConnection, usize), AdapterError> {
     let (connection, root) = crate::system::x11::control_display::open(display)
         .ok_or_else(|| error("The display did not answer the cursor connection"))?;
     let index = connection
@@ -50,23 +54,49 @@ fn connect(display: &str) -> Result<(RustConnection, usize), AdapterError> {
 pub(crate) fn update(control: &CursorOverlayControl) -> Result<(), AdapterError> {
     control.validate()?;
     let deadline = Deadline::after(4_000)?;
-    let display = match crate::system::display::display_server::require(deadline)? {
-        crate::system::display::route::Route::X11(display) => display,
-        crate::system::display::route::Route::Wayland => {
-            return Err(AdapterError::not_supported("cursor overlay on Wayland")
-                .with_details(serde_json::json!({"rendered": false, "cause": "wayland_session"})));
+    match crate::system::display::display_server::require(deadline)? {
+        Route::X11(display) => {
+            crate::system::overlay::renderer::client::update(&display, control, deadline)
         }
-    };
+        Route::Wayland => Err(AdapterError::not_supported("cursor overlay on Wayland")
+            .with_details(serde_json::json!({"rendered": false, "cause": "wayland_session"}))),
+    }
+}
+
+/// The lock that keeps a capture and an overlay update from overlapping.
+pub(super) fn exclusive(deadline: Deadline, purpose: &str) -> Result<FileLock, AdapterError> {
     let root = agent_desktop_core::session::agent_desktop_dir().map_err(error)?;
-    let _lock = FileLock::acquire(
-        &root.join(".x11-cursor.lock"),
-        deadline,
-        "cursor overlay update",
-    )?;
-    let control = control.clone();
-    crate::system::x11::start(move || apply(&display, &control))
-        .finish(deadline)
-        .ok_or_else(|| AdapterError::timeout("The X11 cursor overlay did not answer in time"))?
+    FileLock::acquire(&root.join(".x11-cursor.lock"), deadline, purpose)
+}
+
+/// Ends the windows an older version left on the display with
+/// `RETAIN_PERMANENT` for `session`. They have no renderer to ask.
+pub(super) fn remove_retained(display: &str, session: &str) -> Result<(), AdapterError> {
+    let (connection, index) = connect(display)?;
+    let root = connection.setup().roots[index].root;
+    let atom = replied(connection.intern_atom(false, OWNER))?.atom;
+    for window in replied(connection.query_tree(root))?.children {
+        let Ok(property) = connection
+            .get_property(false, window, atom, AtomEnum::STRING, 0, 1024)
+            .map_err(error)?
+            .reply()
+        else {
+            continue;
+        };
+        let Ok((owner, _)) = serde_json::from_slice::<(String, Option<String>)>(&property.value)
+        else {
+            continue;
+        };
+        if owner != session {
+            continue;
+        }
+        let attributes = replied(connection.get_window_attributes(window))?;
+        let geometry = replied(connection.get_geometry(window))?;
+        if attributes.override_redirect && geometry.depth == 32 {
+            checked(connection.kill_client(window))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -100,59 +130,4 @@ pub(in crate::system) fn is_overlay(
     Ok(replied(connection.shape_get_rectangles(window, SK::INPUT))?
         .rectangles
         .is_empty())
-}
-
-fn apply(display: &str, control: &CursorOverlayControl) -> Result<(), AdapterError> {
-    let (connection, index) = connect(display)?;
-    let root = connection.setup().roots[index].root;
-    let atom = replied(connection.intern_atom(false, OWNER))?.atom;
-    let mut found = false;
-    for window in replied(connection.query_tree(root))?.children {
-        let property = connection
-            .get_property(false, window, atom, AtomEnum::STRING, 0, 1024)
-            .map_err(error)?
-            .reply();
-        let Ok(property) = property else { continue };
-        let Ok((session, agent)) =
-            serde_json::from_slice::<(String, Option<String>)>(&property.value)
-        else {
-            continue;
-        };
-        if session != control.session_id()
-            || (!(control.is_disable() || (control.is_transient() && control.agent_id().is_none()))
-                && agent.as_deref() != control.agent_id())
-        {
-            continue;
-        }
-        let attrs = replied(connection.get_window_attributes(window))?;
-        let geometry = replied(connection.get_geometry(window))?;
-        if !attrs.override_redirect || geometry.depth != 32 {
-            return Err(error(
-                "The cursor ownership property names an incompatible window",
-            ));
-        }
-        found = true;
-        if control.is_disable() {
-            checked(connection.kill_client(window))?;
-        } else {
-            let (paint, _) = connect(display)?;
-            let mut overlay = draw::Overlay {
-                connection: paint,
-                window,
-                point: agent_desktop_core::Point {
-                    x: f64::from(geometry.x),
-                    y: f64::from(geometry.y),
-                },
-            };
-            overlay.update(control)?;
-        }
-    }
-    if !found && !control.is_disable() && !control.is_transient() {
-        let mut overlay = draw::Overlay::open(display)?;
-        overlay.update(control)?;
-        overlay.retain(
-            &serde_json::to_vec(&(control.session_id(), control.agent_id())).map_err(error)?,
-        )?;
-    }
-    Ok(())
 }

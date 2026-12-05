@@ -30,7 +30,7 @@ Physical input gets no confirmation from the OS, so a physical result is usually
 
 ## Which commands need `--headed`
 
-On every platform: `triple-click`, `hover`, `drag`, `mouse-move`, `mouse-click`, and `mouse-wheel`. `double-click` needs it too, except on macOS when the element offers `AXOpen`. `key-down`, `key-up`, `mouse-down`, and `mouse-up` never deliver input in either mode; see the [keyboard](/desktop/commands/keyboard#key-down) and [mouse](/desktop/commands/mouse#mouse-down) references.
+On every platform: `triple-click`, `hover`, `drag`, `mouse-move`, `mouse-click --xy`, and `mouse-wheel`. `mouse-click --window-id --window-xy` works headless, because it never moves the pointer. `double-click` needs it too, except on macOS when the element offers `AXOpen`. `key-down`, `key-up`, `mouse-down`, and `mouse-up` never deliver input in either mode; see the [keyboard](/desktop/commands/keyboard#key-down) and [mouse](/desktop/commands/mouse#mouse-down) references.
 
 Depending on the OS:
 
@@ -40,12 +40,12 @@ Depending on the OS:
   </thead>
   <tbody>
     <tr><td><code>right-click</code></td><td><code>--headed</code></td><td><code>--headed</code></td><td>Headless, if the element has a context-menu action</td></tr>
-    <tr><td><code>type</code></td><td>Headless</td><td><code>--headed</code></td><td>Headless, except into a terminal text node</td></tr>
+    <tr><td><code>type</code></td><td>Headless</td><td>Headless into a native edit or an empty, readable writable value, otherwise <code>--headed</code></td><td>Headless, except into a terminal text node</td></tr>
     <tr><td><code>focus</code></td><td>Headless</td><td><code>--headed</code></td><td><code>--headed</code></td></tr>
     <tr><td><code>scroll</code></td><td>Headless</td><td>Headless</td><td><code>--headed</code>, X11 only</td></tr>
     <tr><td>Listing notifications</td><td>Headless while the surface is open</td><td>Headless while the surface is open</td><td>Headless</td></tr>
     <tr><td>Notification mutations</td><td><code>--headed</code></td><td><code>--headed</code></td><td><code>--headed</code>, X11 only</td></tr>
-    <tr><td><code>open-system-surface</code></td><td>Headless</td><td><code>--headed</code></td><td><code>--headed</code></td></tr>
+    <tr><td><code>open-system-surface</code></td><td><code>--headed</code> for a closed <code>notification-center</code>; <code>dock</code> and <code>menu-bar-extras</code> return <code>INVALID_ARGS</code> and are read with <code>snapshot --surface</code></td><td><code>--headed</code></td><td><code>--headed</code></td></tr>
   </tbody>
 </table>
 

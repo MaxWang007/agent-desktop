@@ -43,10 +43,8 @@ mod imp {
         tracing::debug!("action: perform {label}");
         match action {
             Action::Click => {
-                let native_menu = crate::tree::native_menu::presses_like_a_menu(el, deadline)?
-                    || (request.policy.is_headed()
-                        && probe_click_role(el, deadline)?.as_deref() == Some("AXMenuBarItem"));
-                let suggestion = if native_menu {
+                let target = click_target(el, request.policy, deadline)?;
+                let suggestion = if target == chain_defs::ClickTarget::NativeMenu {
                     "Refresh the menu snapshot and target an item that supports AXPress."
                 } else {
                     "Target an element that advertises Click or use an explicit point click."
@@ -54,7 +52,7 @@ mod imp {
                 steps.extend(run_chain(
                     el,
                     &ctx,
-                    chain_defs::click_rungs(el, &ctx, native_menu),
+                    chain_defs::click_rungs(el, &ctx, target),
                     suggestion,
                 )?);
             }
@@ -239,25 +237,33 @@ mod imp {
         Ok(ActionResult::from_execution(action, steps))
     }
 
-    fn probe_click_role(
+    fn click_target(
         element: &AXElement,
+        policy: agent_desktop_core::InteractionPolicy,
         deadline: Deadline,
-    ) -> Result<Option<String>, AdapterError> {
-        let operation_deadline = deadline;
-        match crate::tree::resolve::resolve_ax_read::read_string(
-            element,
-            "AXRole",
-            operation_deadline,
-        ) {
-            Ok(Some(role))
-                if role == "AXMenuBarItem"
-                    && crate::tree::shell_surface::is_status_item(element, operation_deadline) =>
-            {
-                Ok(None)
-            }
-            Err(error) if error.code == ErrorCode::AppUnresponsive => Ok(None),
-            result => result,
+    ) -> Result<chain_defs::ClickTarget, AdapterError> {
+        if crate::tree::native_menu::presses_like_a_menu(element, deadline)? {
+            return Ok(chain_defs::ClickTarget::NativeMenu);
         }
+        if !policy.is_headed() {
+            return Ok(chain_defs::ClickTarget::Standard);
+        }
+        let role =
+            match crate::tree::resolve::resolve_ax_read::read_string(element, "AXRole", deadline) {
+                Err(error) if error.code != ErrorCode::AppUnresponsive => return Err(error),
+                read => read.ok().flatten(),
+            };
+        Ok(
+            if crate::tree::shell_surface::is_status_item_role(role.as_deref())
+                && crate::tree::shell_surface::is_status_item(element, deadline)
+            {
+                chain_defs::ClickTarget::StatusItem
+            } else if role.as_deref() == Some("AXMenuBarItem") {
+                chain_defs::ClickTarget::NativeMenu
+            } else {
+                chain_defs::ClickTarget::Standard
+            },
+        )
     }
 }
 

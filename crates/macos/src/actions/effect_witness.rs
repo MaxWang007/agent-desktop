@@ -10,7 +10,7 @@ mod imp {
         AdapterError, Deadline, EffectWitness, FocusWitness, TargetWitness, WindowWitness,
     };
 
-    use crate::tree::{AXElement, properties::attributes, surface_read};
+    use crate::tree::{AXElement, properties::attributes, shell_surface, surface_read};
 
     const FOCUS_DESCENT_WALK: usize = 3;
 
@@ -20,6 +20,14 @@ mod imp {
         element: &AXElement,
         deadline: Deadline,
     ) -> Result<EffectWitness, AdapterError> {
+        read_local_with_role(element, deadline).map(|(witness, _)| witness)
+    }
+
+    /// The target and focus parts with the role the same read already consumed.
+    pub(crate) fn read_local_with_role(
+        element: &AXElement,
+        deadline: Deadline,
+    ) -> Result<(EffectWitness, Option<String>), AdapterError> {
         let role = surface_read::string(element, "AXRole", deadline)?;
         let app = crate::system::app::app_ops::pid_from_element(element, deadline)
             .map(crate::tree::element_for_pid);
@@ -30,7 +38,7 @@ mod imp {
             Some(Ok(None)) => FocusWitness::nothing_focused(),
             Some(Err(_)) | None => FocusWitness::default(),
         };
-        Ok(EffectWitness {
+        let witness = EffectWitness {
             target: TargetWitness {
                 selected: attributes::copy_bool_attr_result(element, "AXSelected", deadline)
                     .ok()
@@ -40,7 +48,8 @@ mod imp {
             },
             focus,
             window: WindowWitness::default(),
-        })
+        };
+        Ok((witness, role))
     }
 
     /// All parts: the target and focus parts, and the target's window.
@@ -59,6 +68,15 @@ mod imp {
     /// whole read look like a surface the action opened.
     fn surfaces_below(element: &AXElement, role: Option<&str>, deadline: Deadline) -> Option<u32> {
         use crate::actions::owned_menu::{is_menu_control, menu_open};
+        if shell_surface::is_status_item_role(role)
+            && surface_read::element(element, "AXWindow", deadline)
+                .ok()
+                .flatten()
+                .is_none()
+            && shell_surface::is_status_item(element, deadline)
+        {
+            return shell_surface::status_item_surface_count(element, deadline);
+        }
         if role.is_some_and(is_menu_control) {
             return menu_open(element, deadline).map(u32::from);
         }
@@ -185,7 +203,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use imp::{read, read_local};
+pub(crate) use imp::{read, read_local, read_local_with_role};
 
 /// The popovers among children's roles, or `None` when a role read failed. A
 /// child with no role is no popover.

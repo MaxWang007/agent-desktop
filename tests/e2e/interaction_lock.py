@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ctypes
 import fcntl
 import os
 import stat
@@ -9,7 +10,51 @@ import sys
 LEASE_FD_ENV = "AGENT_DESKTOP_INTERACTION_LEASE_FD"
 
 
-def canonical_lock_path(root="/tmp"):
+def _require_private_dir(path, label):
+    meta = os.lstat(path)
+    if stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.geteuid() and meta.st_mode & 0o077 == 0:
+        return path
+    raise RuntimeError(f"{label} {path} is not a private user-owned directory")
+
+
+def _darwin_cache_dir():
+    libc = ctypes.CDLL(None)
+    libc.confstr.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t)
+    libc.confstr.restype = ctypes.c_size_t
+    buf = ctypes.create_string_buffer(1024)
+    written = libc.confstr(65538, buf, len(buf))
+    if written == 0 or written > len(buf):
+        raise RuntimeError("could not resolve Darwin per-user cache directory")
+    path = os.fsdecode(buf.value)
+    marker = path.find("/C/")
+    if marker != -1:
+        return _require_private_dir(path[: marker + 2], "Darwin cache directory")
+    if path.endswith("/C"):
+        return _require_private_dir(path, "Darwin cache directory")
+    raise RuntimeError(f"Darwin cache path {path} has no /C component")
+
+
+def default_lock_root():
+    if sys.platform == "darwin":
+        return _darwin_cache_dir()
+    if sys.platform.startswith("linux"):
+        session = f"/run/user/{os.geteuid()}"
+        try:
+            return _require_private_dir(session, "user runtime path")
+        except FileNotFoundError:
+            try:
+                seats = os.lstat("/run/systemd/seats")
+            except FileNotFoundError:
+                return "/tmp"
+            if stat.S_ISDIR(seats.st_mode):
+                raise RuntimeError(f"user runtime directory {session} does not exist")
+            raise RuntimeError("logind marker /run/systemd/seats is not a directory")
+    return "/tmp"
+
+
+def canonical_lock_path(root=None):
+    if root is None:
+        root = default_lock_root()
     directory = os.path.join(root, f"agent-desktop-{os.geteuid()}")
     return directory, os.path.join(directory, "interaction.lock")
 
@@ -27,7 +72,7 @@ def _prepare_directory(directory):
     os.chmod(directory, 0o700)
 
 
-def acquire(root="/tmp"):
+def acquire(root=None):
     directory, path = canonical_lock_path(root)
     _prepare_directory(directory)
     flags = os.O_RDWR | os.O_CREAT
@@ -51,12 +96,12 @@ def acquire(root="/tmp"):
     return fd
 
 
-def verify_inherited(raw_fd):
+def verify_inherited(raw_fd, root=None):
     fd = int(raw_fd)
     if fd < 0:
         raise ValueError("interaction lease FD must be nonnegative")
     metadata = os.fstat(fd)
-    _, path = canonical_lock_path()
+    _, path = canonical_lock_path(root)
     canonical = os.stat(path, follow_symlinks=False)
     if (metadata.st_dev, metadata.st_ino) != (canonical.st_dev, canonical.st_ino):
         raise RuntimeError("interaction lease FD does not identify the canonical lock")

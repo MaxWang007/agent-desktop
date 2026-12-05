@@ -177,6 +177,24 @@ fn carries_click_verb(role: Option<u32>, names: &[String]) -> bool {
     resolve_verb(names, verbs).is_some()
 }
 
+/// Whether a click reaches a route `activate` accepts for this node: its own
+/// click verb, its toggle-in-place write, or the selecting click its parent
+/// takes for a table cell. A window click uses the same predicate so it never
+/// skips a toggle or a selectable cell that `click <ref>` handles.
+pub(crate) fn can_click_view(view: &NodeView) -> bool {
+    let Some(names) = view.action_names() else {
+        return false;
+    };
+    let role = view.role();
+    resolve_verb(names, click_verbs(role)).is_some()
+        || toggles_in_place(role, names)
+        || click_selects_through_parent(
+            role,
+            carries_click_verb(role, names),
+            view.state(SELECTABLE),
+        )
+}
+
 fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, AdapterError> {
     let view = target.view()?;
     if matches!(action, Action::Click)

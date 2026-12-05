@@ -1,4 +1,5 @@
 use super::*;
+use crate::tree::surface_search::{MAX_SURFACE_NODES, surface_limit_error};
 use agent_desktop_core::Deadline;
 
 #[test]
@@ -45,7 +46,7 @@ fn cyclic_menu_search_remains_bounded_and_explicitly_incomplete() {
 
 #[test]
 fn expired_menu_search_never_reads_a_node() {
-    let result = find_surface_descendant_with::<()>(
+    let result = find_surface_descendant_with::<(), bool>(
         (),
         "app".into(),
         ChildExpansion::AnchorsOnly,
@@ -243,4 +244,20 @@ fn a_popover_anchored_inside_wide_content_is_reached_only_when_every_node_is_ope
         locate(ChildExpansion::AnchorsOnly).map(|(_, node)| node),
         None
     );
+}
+
+#[test]
+fn a_popup_hit_does_not_hide_an_incomplete_branch() {
+    let result = find_surface_descendant_with(
+        0,
+        "app".into(),
+        ChildExpansion::AnchorsOnly,
+        Deadline::after(5000).unwrap(),
+        |node, _| match node {
+            0 => Ok((Hit::Other, vec![1, 2])),
+            1 => Ok((Hit::PopupItem, vec![])),
+            _ => Err(surface_limit_error()),
+        },
+    );
+    assert_eq!(result.unwrap_err().details.unwrap()["complete"], false);
 }

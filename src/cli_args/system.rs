@@ -7,15 +7,47 @@ fn default_launch_timeout() -> u64 {
     30000
 }
 
-fn default_wait_timeout() -> u64 {
-    30000
+/// The app a command targets, written as `APP` or `--app APP`. Batch JSON
+/// names it with the `app` key.
+#[derive(Args, Debug, Deserialize, Default)]
+pub(crate) struct AppTarget {
+    #[arg(
+        value_name = "APP",
+        help = "Application name; same as --app",
+        conflicts_with = "app_flag"
+    )]
+    #[serde(default)]
+    app: Option<String>,
+    #[arg(
+        long = "app",
+        value_name = "APP",
+        help = "Application name; same as APP"
+    )]
+    #[serde(skip)]
+    app_flag: Option<String>,
+}
+
+impl AppTarget {
+    pub(crate) fn name(&self) -> Option<String> {
+        self.app.clone().or_else(|| self.app_flag.clone())
+    }
+
+    pub(crate) fn required(&self, command: &str) -> Result<String, agent_desktop_core::AppError> {
+        self.name().ok_or_else(|| {
+            agent_desktop_core::AppError::invalid_input(format!(
+                "{command} needs an app: pass APP or --app APP"
+            ))
+        })
+    }
 }
 
 #[derive(Parser, Debug, Deserialize)]
+#[command(group(clap::ArgGroup::new("app_target").args(["app", "app_flag"]).required(true).multiple(false)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LaunchArgs {
-    #[arg(value_name = "APP", help = "Application name or bundle ID")]
-    pub app: String,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub target: AppTarget,
     #[arg(
         long,
         default_value = "30000",
@@ -65,10 +97,12 @@ pub(crate) struct LaunchArgs {
 }
 
 #[derive(Parser, Debug, Deserialize)]
+#[command(group(clap::ArgGroup::new("app_target").args(["app", "app_flag"]).required(true).multiple(false)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CloseAppArgs {
-    #[arg(value_name = "APP", help = "Application name")]
-    pub app: String,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub target: AppTarget,
     #[arg(
         long,
         name = "window-id",
@@ -161,7 +195,14 @@ pub(crate) struct MoveWindowCliArgs {
 pub(crate) struct AppRefArgs {
     #[command(flatten)]
     #[serde(flatten)]
-    pub scope: WindowScope,
+    pub target: AppTarget,
+    #[arg(
+        long,
+        name = "window-id",
+        help = "Scope to a single window ID (from list-windows)"
+    )]
+    #[serde(default)]
+    pub window_id: Option<String>,
 }
 
 #[derive(Parser, Debug, Deserialize)]
@@ -235,12 +276,13 @@ pub(crate) struct WaitArgs {
     pub predicate: WaitPredicateArgs,
     #[arg(
         long,
-        default_value = "30000",
-        help = "Timeout in milliseconds for element/window/text waits"
+        help = "Timeout in milliseconds for every wait except a duration (default 30000)"
     )]
-    #[serde(default = "default_wait_timeout")]
-    pub timeout: u64,
-    #[arg(long, help = "Scope element, window, or text wait to this application")]
+    pub timeout: Option<u64>,
+    #[arg(
+        long,
+        help = "Scope a window, text, menu, surface, notification or event wait to this app"
+    )]
     pub app: Option<String>,
 }
 
@@ -332,7 +374,7 @@ pub(crate) struct OpenSystemSurfaceArgs {
     #[arg(
         long,
         value_enum,
-        help = "Shell surface to open: start-menu, taskbar, system-tray, system-tray-overflow, action-center, dock, menu-bar-extras"
+        help = "Shell surface to open: start-menu, taskbar, system-tray, system-tray-overflow, action-center, notification-center, dock, menu-bar-extras; on macOS only notification-center opens"
     )]
     pub surface: Surface,
 }

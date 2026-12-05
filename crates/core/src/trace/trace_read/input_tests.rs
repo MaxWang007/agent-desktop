@@ -68,14 +68,19 @@ fn fifo_segment_is_rejected_instead_of_read_as_a_trace() {
             ])
             .env(CHILD, "1")
             .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            if let Some(status) = child.try_wait().unwrap() {
+            if child.try_wait().unwrap().is_some() {
                 let output = child.wait_with_output().unwrap();
                 let stdout = String::from_utf8(output.stdout).unwrap();
-                assert!(status.success(), "{stdout}");
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    output.status.success(),
+                    "stdout: {stdout}\nstderr: {stderr}"
+                );
                 assert!(stdout.contains("test result: ok. 1 passed;"), "{stdout}");
                 return;
             }
@@ -209,14 +214,27 @@ fn concurrent_session_writers_share_the_remaining_event_budget() {
     writer.emit("parent", None, serde_json::json!({})).unwrap();
     let mut children = Vec::new();
     for _ in 0..2 {
-        children.push(std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "trace::trace_read::input_tests::concurrent_session_writers_share_the_remaining_event_budget"])
-            .env(CHILD, &*dir).stdout(std::process::Stdio::piped()).spawn().unwrap());
+        children.push(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "trace::trace_read::input_tests::concurrent_session_writers_share_the_remaining_event_budget",
+                ])
+                .env(CHILD, &*dir)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
     }
     for child in children {
         let output = child.wait_with_output().unwrap();
         let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(output.status.success(), "{stdout}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "stdout: {stdout}\nstderr: {stderr}"
+        );
         assert!(stdout.contains("test result: ok. 1 passed;"), "{stdout}");
     }
     let trace = read_merged(&dir, &ReadOptions::default()).unwrap();

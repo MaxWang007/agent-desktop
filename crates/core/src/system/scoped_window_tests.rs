@@ -7,6 +7,7 @@ struct Desktop {
     unscoped: Vec<WindowInfo>,
     scoped: Vec<WindowInfo>,
     stopped: bool,
+    surface_windows: Vec<WindowInfo>,
     seen_filters: Mutex<Vec<(bool, Option<String>)>>,
     inventory_queries: Mutex<usize>,
 }
@@ -18,6 +19,7 @@ impl Desktop {
             unscoped,
             scoped,
             stopped: false,
+            surface_windows: Vec::new(),
             seen_filters: Mutex::new(Vec::new()),
             inventory_queries: Mutex::new(0),
         }
@@ -60,6 +62,29 @@ impl ObservationOps for Desktop {
         } else {
             self.unscoped.clone()
         })
+    }
+
+    fn window_by_id(
+        &self,
+        id: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<WindowInfo>, AdapterError> {
+        Ok(self.surface_windows.iter().find(|w| w.id == id).cloned())
+    }
+
+    fn recorded_surface_window(
+        &self,
+        process: crate::ProcessIdentity,
+        window_id: &str,
+        _surface: crate::SnapshotSurface,
+        deadline: Deadline,
+    ) -> Result<Option<WindowInfo>, AdapterError> {
+        let Some(window) = self.window_by_id(window_id, deadline)? else {
+            return Ok(None);
+        };
+        (window.pid == process.pid)
+            .then_some(Some(window))
+            .ok_or_else(|| AdapterError::new(ErrorCode::WindowNotFound, "not this owner's surface"))
     }
 }
 
@@ -280,4 +305,29 @@ fn every_selector_combination_reads_the_same_windows_as_list_windows() {
             );
         }
     }
+}
+
+#[test]
+fn an_unlisted_surface_window_id_resolves_with_or_without_an_app() {
+    let mut desktop = Desktop::new(vec![app_info(700)], Vec::new(), Vec::new());
+    desktop.surface_windows = vec![window("w-60", 700)];
+
+    assert_eq!(resolve(&desktop, Some("w-60"), None).unwrap().id, "w-60");
+    let named = resolve(&desktop, Some("w-60"), Some("Example")).unwrap();
+    assert_eq!(named.id, "w-60");
+}
+
+#[test]
+fn a_surface_window_is_resolved_only_for_the_instance_that_presents_it() {
+    let mut desktop = Desktop::new(vec![app_info(700), app_info(701)], Vec::new(), Vec::new());
+    desktop.surface_windows = vec![window("w-60", 701)];
+
+    let resolved = resolve(&desktop, Some("w-60"), Some("Example")).unwrap();
+    assert_eq!(resolved.pid, crate::ProcessId::new(701));
+
+    desktop.surface_windows = vec![window("w-60", 999)];
+    let error = resolve(&desktop, Some("w-60"), Some("Example")).unwrap_err();
+
+    assert_eq!(error.code(), "WINDOW_NOT_FOUND");
+    assert_eq!(error.to_string(), "Window 'w-60' was not found");
 }

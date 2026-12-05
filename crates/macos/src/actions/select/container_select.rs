@@ -3,8 +3,8 @@ pub(crate) const SELECTED: &str = "AXSelected";
 /// `AXOutline` and `AXTable` make `AXSelectedRows` writable; `AXList` and
 /// `AXBrowser` columns make `AXSelectedChildren` writable; a spreadsheet
 /// grid owns its cell selection through `AXSelectedCells` and refuses the
-/// other two. Most elements publish several of these names and accept
-/// writes to only one, so each write is verified by readback.
+/// other two. Elements publish several names and accept only one, so each
+/// write is verified by readback.
 pub(crate) const SELECTION_ATTRIBUTES: [&str; 3] =
     ["AXSelectedRows", "AXSelectedChildren", "AXSelectedCells"];
 
@@ -17,14 +17,14 @@ pub(crate) fn role_activates_by_selection(role: &str) -> bool {
 }
 
 /// A selection write is applied asynchronously: the application answers at
-/// once and updates the attribute a moment later (Xcode's Settings sidebar
-/// reads the old row for the first read after the pane switch). The wait is
-/// bounded by the settle budget and the caller's deadline.
-pub(crate) fn settled(
+/// once and updates the attribute later. The wait is bounded by the budget the
+/// write's result code earns and the caller's deadline.
+pub(crate) fn settled_within(
     deadline: agent_desktop_core::Deadline,
+    budget: std::time::Duration,
     mut holds: impl FnMut() -> bool,
 ) -> bool {
-    let settle = deadline.capped(std::time::Duration::from_millis(imp::SELECTION_SETTLE_MS));
+    let settle = deadline.capped(budget);
     loop {
         if holds() {
             return true;
@@ -38,25 +38,6 @@ pub(crate) fn settled(
                 .min(std::time::Duration::from_millis(imp::SELECTION_POLL_MS)),
         );
     }
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn verify_selection(
-    delivered: bool,
-    verify: impl FnOnce() -> bool,
-) -> Result<bool, agent_desktop_core::AdapterError> {
-    if !delivered {
-        return Ok(false);
-    }
-    if verify() {
-        return Ok(true);
-    }
-    Err(agent_desktop_core::AdapterError::new(
-        agent_desktop_core::ErrorCode::ActionFailed,
-        "Selection was delivered but its effect could not be verified",
-    )
-    .with_disposition(agent_desktop_core::DeliverySemantics::delivered_unverified())
-    .with_suggestion("Inspect the selection before deciding whether to act again."))
 }
 
 /// Runs selection attempts until one delivers or raises an error that may have
@@ -90,26 +71,6 @@ fn first_delivered<T>(
     }
 }
 
-/// A target already selected before the write proves nothing by being
-/// selected after it, so a selection that held beforehand sends nothing and
-/// reports the state as already satisfied.
-#[cfg(any(target_os = "macos", test))]
-fn settle_selection(
-    held_before: bool,
-    write: impl FnOnce() -> Result<bool, agent_desktop_core::AdapterError>,
-    verify: impl FnOnce() -> bool,
-) -> Result<agent_desktop_core::DeliveryOutcome, agent_desktop_core::AdapterError> {
-    use agent_desktop_core::{DeliveryObservation, DeliveryOutcome};
-    if held_before {
-        return Ok(DeliveryOutcome::Satisfied);
-    }
-    if verify_selection(write()?, verify)? {
-        Ok(DeliveryOutcome::Delivered(DeliveryObservation::Verified))
-    } else {
-        Ok(DeliveryOutcome::NotDelivered)
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod imp {
     use agent_desktop_core::{AdapterError, Deadline, DeliveryOutcome};
@@ -117,11 +78,11 @@ mod imp {
 
     use crate::tree::AXElement;
 
+    use super::super::selection_write::write_and_read_back;
     use super::{SELECTED, SELECTION_ATTRIBUTES};
 
     const MAX_ANCESTOR_WALK: usize = 6;
     const MAX_SELECTION_READBACK: usize = 64;
-    pub(crate) const SELECTION_SETTLE_MS: u64 = 300;
     pub(crate) const SELECTION_POLL_MS: u64 = 25;
 
     /// Reading the subrole would add nothing: no subrole moves an element into
@@ -222,10 +183,15 @@ mod imp {
             crate::tree::properties::attributes::copy_bool_attr(member, SELECTED, deadline)
                 == Some(true)
         };
-        super::settle_selection(
-            selected(),
-            || crate::actions::ax_helpers::set_ax_bool_or_err(member, SELECTED, true, deadline),
-            || super::settled(deadline, selected),
+        if selected() {
+            return Ok(DeliveryOutcome::Satisfied);
+        }
+        write_and_read_back(
+            member,
+            SELECTED,
+            core_foundation::boolean::CFBoolean::true_value().as_CFTypeRef(),
+            deadline,
+            |budget| super::settled_within(deadline, budget, selected),
         )
     }
 
@@ -294,23 +260,12 @@ mod imp {
         deadline: Deadline,
     ) -> Result<DeliveryOutcome, AdapterError> {
         let members = selection_array(member);
-        let cf_attr = core_foundation::string::CFString::new(attribute);
-        let error = crate::tree::properties::ax_ipc::set_attribute_value(
-            container,
-            cf_attr.as_concrete_TypeRef(),
-            members.as_CFTypeRef(),
-            deadline,
-        )?;
-        let delivered = crate::actions::ax_mutation::classify_result(
+        write_and_read_back(
             container,
             attribute,
-            "AXUIElementSetAttributeValue",
-            error,
-        )?;
-        super::settle_selection(
-            false,
-            || Ok(delivered),
-            || holds_selection(container, member, attribute, deadline),
+            members.as_CFTypeRef(),
+            deadline,
+            |budget| holds_selection(container, member, attribute, budget, deadline),
         )
     }
 
@@ -339,10 +294,11 @@ mod imp {
         container: &AXElement,
         member: &AXElement,
         attribute: &str,
+        budget: std::time::Duration,
         deadline: Deadline,
     ) -> bool {
         let targets = selection_targets(container, member, deadline);
-        super::settled(deadline, || {
+        super::settled_within(deadline, budget, || {
             selection_contains(container, &targets, attribute, deadline)
         })
     }

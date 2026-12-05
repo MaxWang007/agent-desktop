@@ -3,6 +3,7 @@ use agent_desktop_core::{
     Modifier, MouseButton, StepMechanism,
 };
 
+use crate::actions::ax_perform::MENU_OPEN_LADDER;
 use crate::actions::chain::{
     ChainContext, activate_descendant, chain_disclosure_steps, chain_menu_steps, chain_value_write,
     press_selection,
@@ -15,20 +16,39 @@ const POINTER_EFFECTS: &[Effect] = &[Effect::FocusSteal, Effect::CursorMove];
 const KEYBOARD_EFFECTS: &[Effect] = &[Effect::FocusSteal];
 const UNVERIFIED: DeliveryOutcome = DeliveryOutcome::Delivered(DeliveryObservation::Unverified);
 
+/// What a click targets, decided once before the chain runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClickTarget {
+    Standard,
+    NativeMenu,
+    StatusItem,
+}
+
 type ElementRun = fn(&AXElement, Deadline) -> Result<DeliveryOutcome, AdapterError>;
 
 pub(crate) fn click_rungs<'a>(
     element: &'a AXElement,
     ctx: &ChainContext<'a>,
-    native_menu: bool,
+    target: ClickTarget,
 ) -> Vec<ChainRung<'a>> {
     let deadline = ctx.deadline;
-    if native_menu {
-        return vec![action("AXPress", element, deadline)];
+    if target == ClickTarget::NativeMenu {
+        return MENU_OPEN_LADDER
+            .into_iter()
+            .map(|name| match name {
+                "AXOpen" => open_unless_chosen_by_container(element, deadline),
+                name => action(name, element, deadline),
+            })
+            .collect();
     }
     let context = *ctx;
     vec![
         physical(PHYSICAL_CLICK, POINTER_EFFECTS, move || {
+            if target == ClickTarget::StatusItem {
+                return crate::actions::ax_perform::click_status_item(element, deadline, || {
+                    physical_click(element, &context, MouseButton::Left, 1)
+                });
+            }
             physical_click(element, &context, MouseButton::Left, 1)?;
             Ok(UNVERIFIED)
         }),

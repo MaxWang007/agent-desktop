@@ -3,6 +3,20 @@ use super::{
     child_source_availability::ChildSourceAvailability,
 };
 
+pub(crate) enum ChildIndices {
+    Contiguous(usize),
+    Explicit(Vec<usize>),
+}
+
+impl ChildIndices {
+    pub(crate) fn index_of(&self, position: usize) -> usize {
+        match self {
+            Self::Contiguous(first) => first + position,
+            Self::Explicit(indices) => indices.get(position).copied().unwrap_or(position),
+        }
+    }
+}
+
 const CANONICAL_CHILDREN: &str = "AXChildren";
 const READ_ATTEMPTS: usize = 3;
 
@@ -65,6 +79,7 @@ pub(super) fn read_first_nonempty(
         elements: Vec::new(),
         total_count,
         complete: prefix_certain,
+        source_indices: ChildIndices::Contiguous(0),
         source_availability: if any_available {
             ChildSourceAvailability::Available
         } else if prefix_certain {
@@ -90,6 +105,7 @@ mod tests {
                 .collect(),
             total_count: count,
             complete,
+            source_indices: ChildIndices::Contiguous(0),
             source_availability: availability,
             prefix_certain: complete,
             status: ChildReadStatus::default(),

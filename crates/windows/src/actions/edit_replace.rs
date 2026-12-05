@@ -55,15 +55,40 @@ mod imp {
         value: &str,
         deadline: Deadline,
     ) -> Result<bool, AdapterError> {
-        if value.contains('\0') {
+        reject_nul(value)?;
+        send(edit, EM_SETSEL, 0, SELECT_ALL_END, deadline)?;
+        replace_selection(edit, value, deadline)
+    }
+
+    /// Inserts `text` at the caret, or over the selection, as one undoable
+    /// edit.
+    pub(crate) fn insert_text(
+        edit: &NativeWindow,
+        text: &str,
+        deadline: Deadline,
+    ) -> Result<bool, AdapterError> {
+        reject_nul(text)?;
+        let text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        replace_selection(edit, &text, deadline)
+    }
+
+    fn reject_nul(text: &str) -> Result<(), AdapterError> {
+        if text.contains('\0') {
             return Err(AdapterError::new(
                 ErrorCode::InvalidArgs,
                 "A native edit value cannot contain a NUL character",
             )
             .with_disposition(DeliverySemantics::not_delivered()));
         }
-        send(edit, EM_SETSEL, 0, SELECT_ALL_END, deadline)?;
-        let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+        Ok(())
+    }
+
+    fn replace_selection(
+        edit: &NativeWindow,
+        text: &str,
+        deadline: Deadline,
+    ) -> Result<bool, AdapterError> {
+        let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         send(
             edit,
             EM_REPLACESEL,
@@ -77,7 +102,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) use imp::{native_edit, replace_text};
+pub(crate) use imp::{insert_text, native_edit, replace_text};
 
 #[cfg(test)]
 #[path = "edit_replace_tests.rs"]

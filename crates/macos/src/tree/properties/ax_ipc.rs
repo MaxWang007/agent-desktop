@@ -1,3 +1,4 @@
+use super::array_ladder;
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 use std::time::Duration;
 
@@ -123,7 +124,13 @@ pub(crate) fn copy_attribute_values(
         },
         Err(error) => adapter_error_to_ax(&error),
     };
-    (error, values)
+    if array_ladder::escalate(array_ladder::ArrayRung::Paged, error).is_none() {
+        return (error, values);
+    }
+    if !values.is_null() {
+        unsafe { core_foundation_sys::base::CFRelease(values as CFTypeRef) };
+    }
+    array_ladder::copy_singular_page(element, attribute, index, max_values, deadline)
 }
 
 #[cfg(target_os = "macos")]
@@ -158,6 +165,9 @@ pub(crate) fn attribute_value_count(
         Ok(_) => unsafe { AXUIElementGetAttributeValueCount(element.0, attribute, &mut count) },
         Err(error) => adapter_error_to_ax(&error),
     };
+    if array_ladder::escalate(array_ladder::ArrayRung::Count, error).is_some() {
+        return array_ladder::singular_count(element, attribute, deadline);
+    }
     if error != kAXErrorSuccess {
         return Err(error);
     }

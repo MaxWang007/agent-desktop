@@ -28,13 +28,28 @@ fn press_for_app(
 ) -> Result<ActionResult, AdapterError> {
     tracing::debug!(pid = process.pid.get(), "system: press key for app");
     let identity = crate::system::process::process_identity::require_core(&process)?;
-    let pid = identity.pid();
-    let app = crate::tree::element_for_pid(pid);
+    let app = crate::tree::element_for_pid(identity.pid());
+    if policy.allow_focus_steal {
+        press_for_app_focus(&process, &app, combo, policy, deadline)
+    } else {
+        press_for_app_background(&process, &app, combo, policy, deadline)
+    }
+}
 
+fn press_for_app_focus(
+    process: &ProcessIdentity,
+    app: &AXElement,
+    combo: &KeyCombo,
+    policy: InteractionPolicy,
+    deadline: Deadline,
+) -> Result<ActionResult, AdapterError> {
+    policy.require(agent_desktop_core::Effect::FocusSteal, "keyboard input")?;
+    let identity = crate::system::process::process_identity::require_core(process)?;
+    let pid = identity.pid();
     if uses_menu_shortcut(combo, policy) {
-        match menu::try_menu_bar_shortcut(&app, combo, deadline) {
+        match menu::try_menu_bar_shortcut(app, combo, deadline) {
             Ok(true) => {
-                return post_delivery_process_result(&process, semantic_step("AXPress menu item"));
+                return post_delivery_process_result(process, semantic_step("AXPress menu item"));
             }
             Ok(false) => {}
             Err(error) if menu::is_bounded_menu_incomplete(&error) => {
@@ -44,28 +59,52 @@ fn press_for_app(
         }
     }
     if let Some(action) = simple_key_action(combo)
-        && let Some(step) = deliver_semantic_key(identity, &app, action, deadline)?
+        && let Some(step) = deliver_semantic_key(identity, app, action, deadline)?
     {
-        return post_delivery_process_result(&process, step);
+        return post_delivery_process_result(process, step);
     }
+    crate::input::keyboard::key_plan::validate(combo)?;
+    crate::system::process::process_identity::require_core(process)?;
+    crate::system::focus::verify_app_focused(pid, deadline)?;
+    crate::system::process::process_identity::require_core(process)?;
+    require_focused_element(app, policy, deadline)?;
+    crate::system::process::process_identity::require_core(process)?;
+    crate::input::keyboard::synthesize_key(combo, Some(pid), deadline)?;
+    post_delivery_process_result(
+        process,
+        ActionStep::succeeded("CGEventPostToPid")
+            .with_mechanism(StepMechanism::PhysicalSynthetic)
+            .with_verified(false),
+    )
+}
 
-    crate::input::keyboard::keyboard_map::key_code(combo)?;
+fn press_for_app_background(
+    process: &ProcessIdentity,
+    app: &AXElement,
+    combo: &KeyCombo,
+    policy: InteractionPolicy,
+    deadline: Deadline,
+) -> Result<ActionResult, AdapterError> {
+    let identity = crate::system::process::process_identity::require_core(process)?;
+    let pid = identity.pid();
+    if let Some(action) = simple_key_action(combo)
+        && let Some(step) = deliver_semantic_key(identity, app, action, deadline)?
+    {
+        return post_delivery_process_result(process, step);
+    }
+    crate::input::keyboard::key_plan::validate(combo)?;
     if chord_needs_frontmost(combo, policy) {
         let frontmost = crate::system::focus::is_app_frontmost(pid, deadline)?;
         if let Some(refusal) = background_chord_refusal(combo, frontmost) {
             return Err(refusal);
         }
     }
-    if policy.allow_focus_steal {
-        crate::system::process::process_identity::require_core(&process)?;
-        crate::system::focus::verify_app_focused(pid, deadline)?;
-    }
-    crate::system::process::process_identity::require_core(&process)?;
-    require_focused_element(&app, policy, deadline)?;
-    crate::system::process::process_identity::require_core(&process)?;
+    crate::system::process::process_identity::require_core(process)?;
+    require_focused_element(app, policy, deadline)?;
+    crate::system::process::process_identity::require_core(process)?;
     crate::input::keyboard::synthesize_key(combo, Some(pid), deadline)?;
     post_delivery_process_result(
-        &process,
+        process,
         ActionStep::succeeded("CGEventPostToPid")
             .with_mechanism(StepMechanism::PhysicalSynthetic)
             .with_verified(false),
@@ -80,7 +119,7 @@ fn chord_needs_frontmost(combo: &KeyCombo, policy: InteractionPolicy) -> bool {
         && combo
             .modifiers
             .iter()
-            .any(|modifier| !matches!(modifier, agent_desktop_core::Modifier::Shift))
+            .any(|modifier| modifier.generic() != agent_desktop_core::Modifier::Shift)
 }
 
 fn background_chord_refusal(combo: &KeyCombo, frontmost: bool) -> Option<AdapterError> {
@@ -179,7 +218,7 @@ fn classify_surface_probe<T>(
     match result {
         Ok(surface) => Ok(surface),
         Err(error)
-            if crate::tree::app_menu::is_surface_search_limit(&error)
+            if crate::tree::surface_search::is_surface_search_limit(&error)
                 || (error.code == ErrorCode::Timeout && !caller_deadline.is_expired()) =>
         {
             Ok(None)
@@ -233,7 +272,12 @@ fn not_delivered(error: AdapterError) -> AdapterError {
 }
 
 fn uses_menu_shortcut(combo: &KeyCombo, policy: InteractionPolicy) -> bool {
-    policy.allow_focus_steal && !combo.modifiers.is_empty()
+    policy.allow_focus_steal
+        && !combo.modifiers.is_empty()
+        && !combo
+            .modifiers
+            .iter()
+            .any(|modifier| modifier.is_side_specific())
 }
 
 fn simple_key_action(combo: &KeyCombo) -> Option<&'static str> {

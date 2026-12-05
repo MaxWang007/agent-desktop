@@ -184,7 +184,7 @@ fn unread_below_limit<S>(
     searched: Result<Option<S>, AdapterError>,
 ) -> Result<Option<S>, AdapterError> {
     match searched {
-        Err(error) if crate::tree::app_menu::is_surface_search_limit(&error) => Ok(None),
+        Err(error) if crate::tree::surface_search::is_surface_search_limit(&error) => Ok(None),
         other => other,
     }
 }

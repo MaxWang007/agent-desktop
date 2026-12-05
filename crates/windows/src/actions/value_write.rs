@@ -116,7 +116,7 @@ mod imp {
         .map_err(|error| attach_value_chars(error, value))
     }
 
-    fn value_writable(element: &UIAElement) -> bool {
+    pub(crate) fn value_writable(element: &UIAElement) -> bool {
         read_one(element, TreeProperty::ValueAvailable).flag() == Some(true)
             && read_one(element, TreeProperty::ValueIsReadOnly).flag() == Some(false)
     }
@@ -133,7 +133,10 @@ mod imp {
             .filter(|number| number.is_finite())
     }
 
-    fn invoke_value_set(element: &UIAElement, value: &str) -> Result<bool, AdapterError> {
+    pub(crate) fn invoke_value_set(
+        element: &UIAElement,
+        value: &str,
+    ) -> Result<bool, AdapterError> {
         match element.0.get_pattern::<UIValuePattern>() {
             Ok(pattern) => match pattern.set_value(value) {
                 Ok(()) => classify_success(),
@@ -315,6 +318,9 @@ mod imp {
 }
 
 pub(crate) use imp::{clear_steps, set_value_steps};
+
+#[cfg(target_os = "windows")]
+pub(crate) use imp::{invoke_value_set, value_writable};
 
 #[allow(unused_imports)]
 pub(crate) use imp::{gated_pattern_value_equals, gated_value_compare};

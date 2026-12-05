@@ -254,6 +254,8 @@ pub(crate) fn parse_event_kind(event: &str) -> Result<EventKind, AppError> {
     })
 }
 
+const EVENT_TIMEOUT_ADVICE: &str = "An event wait sees only events after its baseline, which is taken when the wait starts, or before the earlier entries run inside a batch. An event that already happened cannot be seen, so retrying this wait repeats the same miss. Check the current state with a state wait (wait --window <title> or wait --surface <kind>) or with list-windows. When an action causes the event, put the action and the event wait in one batch.";
+
 fn timeout_err(
     event: &str,
     app: Option<&String>,
@@ -276,12 +278,14 @@ fn timeout_err(
     if let Some(err) = last_error {
         details["last_error"] = err;
     }
-    Err(AppError::Adapter(
-        AdapterError::timeout(format!(
-            "Event '{event}' did not occur within {timeout_ms}ms"
-        ))
-        .with_details(details),
-    ))
+    let mut error = AdapterError::timeout(format!(
+        "Event '{event}' did not occur within {timeout_ms}ms"
+    ));
+    if baseline.is_some() {
+        details["retryable"] = json!(false);
+        error = error.with_suggestion(EVENT_TIMEOUT_ADVICE);
+    }
+    Err(AppError::Adapter(error.with_details(details)))
 }
 
 #[cfg(test)]
@@ -291,3 +295,7 @@ mod tests;
 #[cfg(test)]
 #[path = "wait_event_stopped_tests.rs"]
 mod stopped_tests;
+
+#[cfg(test)]
+#[path = "wait_event_timeout_tests.rs"]
+mod timeout_tests;

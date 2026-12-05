@@ -101,7 +101,7 @@ pub(in crate::system) fn scoped_apps_from_sources(
     let workspace = workspace?;
     let apps = query.select(complete_apps_from_sources(Ok(workspace.apps), process)?);
     if apps.is_empty() {
-        workspace_apps::require_complete(&workspace.skipped)?;
+        workspace_apps::require_complete_for(&workspace.skipped, query)?;
     }
     Ok(apps)
 }

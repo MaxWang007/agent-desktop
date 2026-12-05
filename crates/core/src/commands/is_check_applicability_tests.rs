@@ -98,3 +98,32 @@ fn visible_without_bounds_stays_inapplicable_when_offscreen_is_unknown() {
     assert_eq!(result["result"], false);
     assert_eq!(result["applicable"], false);
 }
+
+#[test]
+fn expanded_is_applicable_and_false_for_a_collapsed_token_on_every_token_set() {
+    let _guard = HomeGuard::new();
+    let snapshot_id = save_entry(entry(vec![], None, vec![]));
+    for (tokens, applicable, result) in [
+        (vec![], false, false),
+        (vec!["collapsed"], true, false),
+        (vec!["expanded"], true, true),
+        (vec!["collapsed", "expanded"], true, true),
+    ] {
+        let adapter = LiveStateAdapter::with_live(
+            visible_bounds(),
+            tokens.iter().map(|token| token.to_string()).collect(),
+        );
+        let answer = execute(
+            IsArgs {
+                timeout_ms: None,
+                ref_id: format!("@{snapshot_id}:e1"),
+                property: IsProperty::Expanded,
+            },
+            &adapter,
+            &CommandContext::default(),
+        )
+        .unwrap();
+        assert_eq!(answer["applicable"], applicable, "{tokens:?}");
+        assert_eq!(answer["result"], result, "{tokens:?}");
+    }
+}

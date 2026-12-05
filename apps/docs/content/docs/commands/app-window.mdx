@@ -4,7 +4,7 @@ navTitle: App and window
 description: Reference for launch, close-app, list-apps, list-windows, focus-window, resize-window, move-window, minimize, maximize, and restore.
 ---
 
-These commands start and stop apps and manage their windows. `--app` takes the name that `list-apps` prints. A window id from `list-windows` is the exact selector when an app has several windows.
+These commands start and stop apps and manage their windows. `launch`, `close-app`, `minimize`, `maximize` and `restore` take the app as `APP` or `--app APP`; naming it both ways is an error. The name is the one `list-apps` prints. A window id from `list-windows` is the exact selector when an app has several windows.
 
 The window commands (`resize-window`, `move-window`, `minimize`, `maximize`, `restore`) pick their target the same way:
 
@@ -21,7 +21,7 @@ Starts an app, or attaches to a running instance, and returns once its process i
 A launch without `--activate` runs under the front guard, headless or headed, on every platform whose adapter reads the front: macOS, Windows, and Linux on X11. The guard reads the focused window and the topmost window before the launch, watches while the launch runs and for 500 ms after, and treats a window as an intruder only when it is new and belongs to the launched program: any process that runs the launched executable (an application that forks and detaches opens its window from a new process, and a single-instance application forwards the launch to its running instance). A window the user opens or switches to is never touched. If the guard cannot read the front, the command fails with `POLICY_DENIED` (`details.kind: focus_unreadable`) before anything is sent; an adapter with no way to read the front, such as Wayland, runs it unguarded. If an intruder takes the focus or the top of the window order, the guard places it below the user's window where the platform can, activates the user's window again, and reads the front back. `focus_returned` is `true` when the read shows the user's front again. If it cannot be restored after 3 tries, `focus_returned` is `false` and `suggestion` names `focus-window`. A window the user switched to is never touched. The same guard runs on a headless `close-app`, `minimize`, `maximize`, `restore`, and on a headless click, toggle, select or key press that can open a window; there `details.focus_returned` carries the result.
 
 ```bash
-agent-desktop launch <APP> [--timeout MS] [--arg VALUE]... [--env KEY=VALUE]... [--cwd PATH] \
+agent-desktop launch <APP | --app APP> [--timeout MS] [--arg VALUE]... [--env KEY=VALUE]... [--cwd PATH] \
                            [--no-attach] [--activate] [--cdp [PORT]]
 ```
 
@@ -33,7 +33,7 @@ agent-desktop launch <APP> [--timeout MS] [--arg VALUE]... [--env KEY=VALUE]... 
     <tr><td><code>APP</code></td><td>required</td><td>Application name, bundle ID, or path. The accepted forms depend on the platform.</td></tr>
     <tr><td><code>--timeout MS</code></td><td><code>30000</code></td><td>Upper bound for the whole launch. <code>0</code> uses the 5000 ms standard deadline instead of zero.</td></tr>
     <tr><td><code>--arg VALUE</code></td><td>none</td><td>Command-line argument for the app. Repeatable, order preserved. Write <code>--arg=-x</code> for a value that starts with a hyphen. On a running app, Windows and Linux hand the argument to the instance through the program (<code>delivered_unverified</code>). On macOS an explicit path to an existing file (absolute, <code>./</code>, <code>~/</code>, or a <code>file://</code> URL) opens as a document, and any other argument refuses with <code>not_delivered</code>.</td></tr>
-    <tr><td><code>--env KEY=VALUE</code></td><td>none</td><td>Environment variable for the launched process. Repeatable. A repeated key is <code>INVALID_ARGS</code>.</td></tr>
+    <tr><td><code>--env KEY=VALUE</code></td><td>none</td><td>Environment variable for the launched process. Repeatable. A repeated key is <code>INVALID_ARGS</code>. On a running app on macOS, it refuses with <code>not_delivered</code>, because only a new process receives it.</td></tr>
     <tr><td><code>--cwd PATH</code></td><td>none</td><td>Working directory for the launched process.</td></tr>
     <tr><td><code>--no-attach</code></td><td>off</td><td>Require a fresh instance. When the app already runs, the launch returns <code>ACTION_FAILED</code> with <code>not_delivered</code> and the running pids, before anything is sent, on every platform.</td></tr>
     <tr><td><code>--activate</code></td><td>off</td><td>Bring the app forward so it presents a window, and wait for one up to <code>--timeout</code>. This takes the foreground.</td></tr>
@@ -96,7 +96,7 @@ Platform limits: the accepted `APP` forms differ by OS. See [macOS](/desktop/pla
 Quits an app and all its windows, and succeeds only after the process is seen gone. No command closes a single window: click that window's Close button instead.
 
 ```bash
-agent-desktop close-app <APP> [--window-id ID] [--force]
+agent-desktop close-app <APP | --app APP> [--window-id ID] [--force]
 ```
 
 <table>
@@ -358,7 +358,7 @@ On macOS, a window cannot pass the edge of its display or the menu bar. When the
 Minimizes a window.
 
 ```bash
-agent-desktop minimize [--app NAME] [--window-id ID]
+agent-desktop minimize [APP | --app APP] [--window-id ID]
 ```
 
 <table>
@@ -398,7 +398,7 @@ Headless `minimize` of the window that has the focus fails with `POLICY_DENIED`,
 Maximizes a window. On macOS it moves and resizes the window to the display work area and records the frame it replaced in the state root. Flags are the same as [`minimize`](#minimize). The step label is `window_maximize`, and a verified report names `details.verification_scope: "window_maximized_state"`.
 
 ```bash
-agent-desktop maximize [--app NAME] [--window-id ID]
+agent-desktop maximize [APP | --app APP] [--window-id ID]
 ```
 
 ## restore
@@ -406,7 +406,7 @@ agent-desktop maximize [--app NAME] [--window-id ID]
 Restores a minimized or maximized window. Flags are the same as [`minimize`](#minimize). Un-minimizing a window raises it, and no platform has a quiet way to do it: applications such as the Windows Management Console activate themselves while they come back. Headless `restore` of a minimized window therefore fails with `POLICY_DENIED` and nothing is sent on macOS, Windows and Linux; pass `--headed`. Restoring a maximized window stays headless.
 
 ```bash
-agent-desktop restore [--app NAME] [--window-id ID]
+agent-desktop restore [APP | --app APP] [--window-id ID]
 ```
 
 On Linux, `restore` has no single read-back across its cases, so a successful report is `delivered_unverified`:

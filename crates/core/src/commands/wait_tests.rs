@@ -349,31 +349,3 @@ fn text_wait_propagates_permanent_snapshot_error() {
 
     assert_eq!(err.code(), "PERM_DENIED");
 }
-
-#[test]
-fn notification_wait_allows_text_filter() {
-    let result = validate_wait_mode(&WaitArgs {
-        mode: WaitModeArgs {
-            text: Some("done".into()),
-            surface: Some(SurfaceWait::Notification),
-            ..wait_args().mode
-        },
-        ..wait_args()
-    });
-
-    assert!(result.is_ok());
-}
-
-#[test]
-fn predicate_requires_element_mode() {
-    let err = validate_wait_mode(&WaitArgs {
-        predicate: WaitPredicateArgs {
-            predicate: Some("enabled".into()),
-            ..wait_args().predicate
-        },
-        ..wait_args()
-    })
-    .unwrap_err();
-
-    assert_eq!(err.code(), "INVALID_ARGS");
-}

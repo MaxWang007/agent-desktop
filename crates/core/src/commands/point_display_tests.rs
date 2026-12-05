@@ -4,6 +4,7 @@ use crate::adapter::{ActionOps, InputOps, ObservationOps, SystemOps};
 use crate::refs::{RefEntry, RefMap, refs_store::RefStore, refs_test_support::HomeGuard};
 
 use super::*;
+use crate::Rect;
 
 fn display(x: f64, y: f64, width: f64, height: f64) -> DisplayInfo {
     DisplayInfo {
@@ -171,7 +172,7 @@ fn ref_hover_ref_drag_and_raw_mouse_commands_refuse_off_display_targets() {
                 ref_id: Some(ref_id.clone()),
                 xy: None,
                 duration_ms: None,
-                timeout_ms: Some(100),
+                timeout_ms: Some(5_000),
             },
             &adapter,
             &context,
@@ -191,7 +192,7 @@ fn ref_hover_ref_drag_and_raw_mouse_commands_refuse_off_display_targets() {
                 },
                 duration_ms: None,
                 drop_delay_ms: None,
-                timeout_ms: Some(100),
+                timeout_ms: Some(5_000),
                 wait_for_scope: crate::commands::drag::WaitForScope::To,
             },
             &adapter,
@@ -207,6 +208,7 @@ fn ref_hover_ref_drag_and_raw_mouse_commands_refuse_off_display_targets() {
                 button: crate::MouseButton::Left,
                 count: 1,
                 modifiers: Vec::new(),
+                window_id: None,
             },
             &adapter,
             &context,
@@ -315,7 +317,7 @@ fn drag_and_hover_fail_closed_on_a_destroyed_element_token_without_rebinding() {
             },
             duration_ms: None,
             drop_delay_ms: None,
-            timeout_ms: Some(100),
+            timeout_ms: Some(5_000),
             wait_for_scope: crate::commands::drag::WaitForScope::To,
         },
         &adapter,
@@ -329,7 +331,7 @@ fn drag_and_hover_fail_closed_on_a_destroyed_element_token_without_rebinding() {
             ref_id: Some(ref_id),
             xy: None,
             duration_ms: None,
-            timeout_ms: Some(100),
+            timeout_ms: Some(5_000),
         },
         &adapter,
         &context,

@@ -278,7 +278,7 @@ fn build_snapshot(
     deadline: crate::Deadline,
 ) -> Result<snapshot::SnapshotResult, AppError> {
     let owners = resolve_owners(adapter, input, entry, deadline)?;
-    snapshot::build_for_owners(adapter, &input.opts, owners, deadline)
+    snapshot::build_for_owners(adapter, &input.opts, owners, deadline, false)
 }
 
 fn materialized_response(

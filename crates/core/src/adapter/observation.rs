@@ -97,6 +97,23 @@ pub trait ObservationOps: Send + Sync {
         Err(AdapterError::not_supported("list_windows"))
     }
 
+    /// The window `id` names. The default lists every window; an adapter that
+    /// can find one window without that scan overrides it.
+    fn window_by_id(
+        &self,
+        id: &str,
+        deadline: Deadline,
+    ) -> Result<Option<WindowInfo>, AdapterError> {
+        let every_window = WindowFilter {
+            focused_only: false,
+            app: None,
+        };
+        Ok(self
+            .list_windows(&every_window, deadline)?
+            .into_iter()
+            .find(|window| window.id == id))
+    }
+
     /// The running applications `query` admits, the one listing of
     /// applications. An adapter may read only what the query can admit before
     /// it enriches a record. Skipped records describe incomplete evidence

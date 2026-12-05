@@ -1,7 +1,11 @@
-use super::{AXElement, properties::element::element_for_pid, surface_read};
+use super::{
+    AXElement,
+    properties::element::element_for_pid,
+    surface_read,
+    surface_search::{ChildExpansion, Hit, PopupJudge, find_surface_descendant_with},
+};
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode, SnapshotSurface};
-
-const MAX_SURFACE_NODES: usize = 2_048;
+use std::collections::VecDeque;
 
 pub(crate) fn observe<T>(
     identity: crate::system::process::process_identity::ProcessIdentity,
@@ -62,7 +66,7 @@ fn reacquire_once<T>(
     }
 }
 
-fn invalidated(error: &AdapterError) -> bool {
+pub(super) fn invalidated(error: &AdapterError) -> bool {
     error
         .details
         .as_ref()
@@ -123,20 +127,36 @@ fn open_menus_for_pid_until(
     deadline: Deadline,
 ) -> Result<Vec<(&'static str, String, AXElement)>, AdapterError> {
     let mut menus = Vec::new();
+    let mut children =
+        |element: &AXElement| surface_read::elements(element, "AXChildren", deadline);
+    let mut selected = |element: &AXElement| {
+        Ok(surface_read::boolean(element, "AXSelected", deadline)? == Some(true))
+    };
+    let mut is_menu = |element: &AXElement| displayed_menu(element, deadline);
     if let Some(menubar) = menubar_for_pid(pid, deadline)? {
-        menus.extend(
-            open_menubar_menus_with(
-                &menubar,
-                |element| surface_read::elements(element, "AXChildren", deadline),
-                |element| {
-                    Ok(has_role(element, "AXMenuBarItem", deadline)?
-                        && surface_read::boolean(element, "AXSelected", deadline)? == Some(true))
-                },
-                |element| has_role(element, "AXMenu", deadline),
-            )?
+        let mut items = Vec::new();
+        for (index, child) in surface_read::elements(&menubar, "AXChildren", deadline)?
             .into_iter()
-            .map(|(id, menu)| ("menu", id, menu)),
-        );
+            .enumerate()
+        {
+            if has_role(&child, "AXMenuBarItem", deadline)? && selected(&child)? {
+                items.push((format!("app/menubar/children/{index}"), child));
+            }
+        }
+        let open = open_menubar_menus_with(items, &mut children, &mut |_| Ok(true), &mut is_menu)?;
+        menus.extend(open.into_iter().map(|(id, menu)| ("menu", id, menu)));
+    }
+    if menus.is_empty()
+        && let Some(extras) = crate::tree::shell_surface::extras_menu_bar(pid, deadline)?
+    {
+        let mut node = |element: &AXElement| {
+            Ok(extras_bar_node(
+                surface_read::string(element, "AXRole", deadline)?.as_deref(),
+            ))
+        };
+        let items = status_items_with(&extras, "app/extras-menubar", &mut children, &mut node)?;
+        let open = open_menubar_menus_with(items, &mut children, &mut selected, &mut is_menu)?;
+        menus.extend(open.into_iter().map(|(id, menu)| ("menu", id, menu)));
     }
     if menus.is_empty()
         && let Some((id, menu)) = surface_from_app(pid, accept, deadline)?
@@ -168,23 +188,62 @@ pub(crate) fn open_transient_surface(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuBarNode {
+    Item,
+    Wrapper,
+    Other,
+}
+
+fn extras_bar_node(role: Option<&str>) -> MenuBarNode {
+    if super::shell_surface::is_status_item_role(role) {
+        MenuBarNode::Item
+    } else if super::shell_surface::is_grouping_wrapper(role) {
+        MenuBarNode::Wrapper
+    } else {
+        MenuBarNode::Other
+    }
+}
+
+fn status_items_with<T>(
+    bar: &T,
+    prefix: &str,
+    children: &mut impl FnMut(&T) -> Result<Vec<T>, AdapterError>,
+    node: &mut impl FnMut(&T) -> Result<MenuBarNode, AdapterError>,
+) -> Result<Vec<(String, T)>, AdapterError> {
+    let mut pending = VecDeque::new();
+    for (index, child) in children(bar)?.into_iter().enumerate() {
+        pending.push_back((format!("{prefix}/children/{index}"), child, 0_usize));
+    }
+    let mut items = Vec::new();
+    while let Some((path, element, depth)) = pending.pop_front() {
+        match node(&element)? {
+            MenuBarNode::Item => items.push((path, element)),
+            MenuBarNode::Wrapper if depth < super::shell_surface::MAX_GROUP_DEPTH => {
+                for (index, child) in children(&element)?.into_iter().enumerate() {
+                    pending.push_back((format!("{path}/children/{index}"), child, depth + 1));
+                }
+            }
+            MenuBarNode::Wrapper | MenuBarNode::Other => {}
+        }
+    }
+    Ok(items)
+}
+
 fn open_menubar_menus_with<T>(
-    menubar: &T,
-    mut children: impl FnMut(&T) -> Result<Vec<T>, AdapterError>,
-    mut selected: impl FnMut(&T) -> Result<bool, AdapterError>,
-    mut is_menu: impl FnMut(&T) -> Result<bool, AdapterError>,
+    items: Vec<(String, T)>,
+    children: &mut impl FnMut(&T) -> Result<Vec<T>, AdapterError>,
+    selected: &mut impl FnMut(&T) -> Result<bool, AdapterError>,
+    is_menu: &mut impl FnMut(&T) -> Result<bool, AdapterError>,
 ) -> Result<Vec<(String, T)>, AdapterError> {
     let mut menus = Vec::new();
-    for (item_index, item) in children(menubar)?.into_iter().enumerate() {
+    for (item_path, item) in items {
         if !selected(&item)? {
             continue;
         }
         for (child_index, child) in children(&item)?.into_iter().enumerate() {
             if is_menu(&child)? {
-                menus.push((
-                    format!("app/menubar/children/{item_index}/children/{child_index}"),
-                    child,
-                ));
+                menus.push((format!("{item_path}/children/{child_index}"), child));
             }
         }
     }
@@ -225,29 +284,6 @@ fn surface_from_app(
     Ok(None)
 }
 
-/// How far a surface search opens the elements below its root.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChildExpansion {
-    /// A menu hangs directly below the element that shows it, so an element
-    /// with more than `ANCHOR_CHILD_LIMIT` children is a content container and
-    /// stays closed: reading its items made the search grow with the content
-    /// of every window.
-    AnchorsOnly,
-    /// A popover can hang below a control inside a list or a table row, so
-    /// every element is opened. `MAX_SURFACE_NODES` and the deadline still
-    /// bound the search, and reaching the limit is reported as incomplete.
-    EveryNode,
-}
-
-impl ChildExpansion {
-    fn opens(self, children: usize) -> bool {
-        match self {
-            Self::AnchorsOnly => children <= super::surface_inventory::ANCHOR_CHILD_LIMIT,
-            Self::EveryNode => true,
-        }
-    }
-}
-
 #[cfg(target_os = "macos")]
 pub(super) fn find_transient_surface(
     root: AXElement,
@@ -255,6 +291,18 @@ pub(super) fn find_transient_surface(
     deadline: Deadline,
 ) -> Result<Option<(String, AXElement)>, AdapterError> {
     find_menu_descendant(root, source, Transient::MenuOrPopover, deadline)
+}
+
+/// The menu an element opened directly below itself. Searching from the element
+/// avoids application-tree walks that stop at a large content container above it.
+pub(crate) fn menu_below_element(
+    element: &AXElement,
+    deadline: Deadline,
+) -> Result<Option<AXElement>, AdapterError> {
+    Ok(
+        find_menu_descendant(element.clone(), "element".into(), Transient::Menu, deadline)?
+            .map(|(_, menu)| menu),
+    )
 }
 
 fn find_menu_descendant(
@@ -267,80 +315,58 @@ fn find_menu_descendant(
         Transient::Menu => ChildExpansion::AnchorsOnly,
         Transient::MenuOrPopover => ChildExpansion::EveryNode,
     };
+    let mut judge = PopupJudge::new(deadline);
     find_surface_descendant_with(root, source, expansion, deadline, |element, expand| {
         let role = surface_read::string(element, "AXRole", deadline)?;
         if role.as_deref() == Some("AXMenuBar") {
-            return Ok((false, Vec::new()));
+            return Ok((Hit::Other, Vec::new()));
         }
         if accept == Transient::MenuOrPopover
             && (role.as_deref() == Some("AXPopover")
                 || surface_read::string(element, "AXSubrole", deadline)?.as_deref()
                     == Some("AXPopover"))
         {
-            return Ok((true, Vec::new()));
+            return Ok((Hit::Surface, Vec::new()));
         }
         if role.as_deref() == Some("AXMenu")
             && surface_read::boolean(element, "AXVisible", deadline)? != Some(false)
         {
-            return Ok((true, Vec::new()));
+            return Ok((Hit::Surface, Vec::new()));
         }
+        let hit = if role.as_deref() == Some("AXMenuItem") && judge.item_is_popup(element)? {
+            Hit::PopupItem
+        } else {
+            Hit::Other
+        };
         if !expand {
-            return Ok((false, Vec::new()));
+            return Ok((hit, Vec::new()));
         }
         Ok((
-            false,
+            hit,
             surface_read::elements(element, "AXChildren", deadline)?,
         ))
     })
 }
 
-/// Breadth-first search below `root` for a transient surface: a menu, or a
-/// popover. `expansion` decides how far the search opens the tree, because a
-/// menu and a popover hang differently: a menu sits directly below its anchor,
-/// while a popover can sit below a control inside a list or a table row.
-/// `inspect` gets whether it may return the element's children.
-pub(super) fn find_surface_descendant_with<T>(
-    root: T,
-    source: String,
-    expansion: ChildExpansion,
-    deadline: Deadline,
-    mut inspect: impl FnMut(&T, bool) -> Result<(bool, Vec<T>), AdapterError>,
-) -> Result<Option<(String, T)>, AdapterError> {
-    let mut pending = std::collections::VecDeque::from([(source, root, true)]);
-    let mut incomplete = None;
-    let mut visited = 0_usize;
-    while let Some((path, element, expand)) = pending.pop_front() {
-        surface_read::ensure_before_deadline(deadline)?;
-        visited += 1;
-        if visited > MAX_SURFACE_NODES {
-            return Err(surface_limit_error());
-        }
-        let (is_menu, children) = match inspect(&element, expand) {
-            Ok(observed) => observed,
-            Err(error) if error.code == ErrorCode::AppUnresponsive && !invalidated(&error) => {
-                incomplete.get_or_insert(error);
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        if is_menu {
-            return Ok(Some((path, element)));
-        }
-        let expand_children = expansion.opens(children.len());
-        pending.extend(
-            children
-                .into_iter()
-                .enumerate()
-                .map(|(index, child)| (format!("{path}/children/{index}"), child, expand_children)),
-        );
-    }
-    incomplete.map_or(Ok(None), Err)
+fn menu_visible(
+    visible: Option<bool>,
+    hidden: Option<bool>,
+    bounds: Option<agent_desktop_core::Rect>,
+) -> bool {
+    visible != Some(false)
+        && hidden != Some(true)
+        && bounds.is_some_and(|bounds| bounds.width > 0.0 && bounds.height > 0.0)
 }
 
 #[cfg(target_os = "macos")]
 fn displayed_menu(element: &AXElement, deadline: Deadline) -> Result<bool, AdapterError> {
-    Ok(has_role(element, "AXMenu", deadline)?
-        && surface_read::boolean(element, "AXVisible", deadline)? != Some(false))
+    if !has_role(element, "AXMenu", deadline)? {
+        return Ok(false);
+    }
+    let visible = surface_read::boolean(element, "AXVisible", deadline)?;
+    let hidden = surface_read::boolean(element, "AXHidden", deadline)?;
+    let bounds = crate::tree::element_bounds::read_bounds_with_deadline(element, deadline)?;
+    Ok(menu_visible(visible, hidden, bounds))
 }
 
 #[cfg(target_os = "macos")]
@@ -357,29 +383,6 @@ fn invalid_root_error() -> AdapterError {
         "kind": "surface_root_invalid", "surface": "menubar", "complete": false,
         "retryable": false,
     }))
-}
-
-/// Whether a surface search stopped at its node budget, which means a surface
-/// may still sit below the cut rather than being absent.
-pub(crate) fn is_surface_search_limit(error: &AdapterError) -> bool {
-    error
-        .details
-        .as_ref()
-        .is_some_and(|details| details["kind"] == "surface_search_limit")
-}
-
-fn surface_limit_error() -> AdapterError {
-    AdapterError::new(
-        ErrorCode::AppUnresponsive,
-        "Accessibility surface search exceeded its node budget",
-    )
-    .with_details(serde_json::json!({
-        "kind": "surface_search_limit",
-        "limit": MAX_SURFACE_NODES,
-        "complete": false,
-        "retryable": false,
-    }))
-    .with_suggestion("Retry with the target application in a more stable UI state")
 }
 
 #[cfg(test)]

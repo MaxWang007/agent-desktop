@@ -151,7 +151,9 @@ pub(crate) fn ancestor_viewport(
         }
         let own_bounds = if clips_descendants(&role) {
             let bounds = read_bounds_with_deadline(&parent, instant)?;
-            clips.push(bounds);
+            clips.push(super::scroll_clip::live_clip_bounds(
+                &parent, &role, bounds, instant,
+            ));
             bounds
         } else {
             None

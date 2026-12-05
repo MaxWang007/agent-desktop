@@ -367,6 +367,7 @@ pub(crate) fn get_element_bounds(
 }
 
 mod closed_menu;
+pub(crate) mod live_caret;
 pub(crate) mod live_offscreen;
 pub(crate) mod live_project;
 pub(crate) mod pointer_refusal;

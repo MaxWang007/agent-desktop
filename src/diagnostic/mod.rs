@@ -1,3 +1,18 @@
+/// Writes one diagnostic line to stderr and drops a failed write. `eprintln!`
+/// panics when stderr is closed, and a panic aborts this binary, so every
+/// diagnostic goes through here.
+pub(crate) fn note(message: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
+
+pub(crate) fn report_output_failure(error: std::io::Error) -> std::process::ExitCode {
+    note(format_args!(
+        "agent-desktop: failed to write response to stdout: {error}"
+    ));
+    std::process::ExitCode::FAILURE
+}
+
 const UNKNOWN_COMMAND_NAME: &str = "unknown";
 
 pub(crate) fn clap_command_name(args: impl IntoIterator<Item = String>) -> String {

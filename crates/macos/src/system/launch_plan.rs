@@ -97,7 +97,7 @@ pub(crate) enum LaunchPlan {
     Activate,
     Forward,
     RefuseRunning,
-    RefuseArguments,
+    RefuseProcessInputs,
     Ambiguous,
 }
 
@@ -109,7 +109,9 @@ pub(crate) fn plan(
     match (running, options.attach_if_running) {
         (0, _) => LaunchPlan::Fresh,
         (_, false) => LaunchPlan::RefuseRunning,
-        (1, true) if !arguments.plain.is_empty() => LaunchPlan::RefuseArguments,
+        (1, true) if !arguments.plain.is_empty() || !options.env.is_empty() => {
+            LaunchPlan::RefuseProcessInputs
+        }
         (1, true) if !arguments.documents.is_empty() => LaunchPlan::Forward,
         (1, true) if options.activate => LaunchPlan::Activate,
         (1, true) => LaunchPlan::Attach,

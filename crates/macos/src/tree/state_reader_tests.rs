@@ -17,7 +17,7 @@ fn sample_attrs() -> NodeAttrs {
             width: 10.0,
             height: 10.0,
         }),
-        has_scrollbars: false,
+        bars: Default::default(),
     }
 }
 
@@ -173,6 +173,18 @@ fn disclosure_value_is_role_scoped_and_explicit_state_wins() {
     attrs.role = Some("AXDisclosureTriangle".into());
     attrs.value = Some("1".into());
     assert_eq!(super::expanded_from_attrs(&attrs), Some(true));
+}
+
+#[test]
+fn an_explicitly_false_expanded_attribute_reports_collapsed() {
+    for (expanded, token) in [(true, state::EXPANDED), (false, state::COLLAPSED)] {
+        let mut attrs = sample_attrs();
+        attrs.states.control.expanded = Some(expanded);
+        let el = AXElement(std::ptr::null_mut());
+        let states = states_from_element(&el, &attrs, "button", &ctx_with(None, false));
+        assert!(states.contains(&token.to_string()), "{expanded}");
+        assert_eq!(state::expansion(&states), Some(expanded));
+    }
 }
 
 #[test]

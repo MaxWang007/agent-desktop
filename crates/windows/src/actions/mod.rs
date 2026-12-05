@@ -28,3 +28,4 @@ pub(crate) mod select_search;
 pub(crate) mod select_tab;
 pub(crate) mod toggle_state;
 pub(crate) mod value_write;
+pub(crate) mod window_click;

@@ -10,7 +10,7 @@ Concepts behind the flags are explained in [Skeleton and drill-down](/desktop/sk
 
 ## snapshot
 
-Captures an application's accessibility tree as JSON. Window-owned surfaces are read from a window; on macOS, `menu` and `menubar` are application-owned and need no document window. Interactive elements get qualified refs that later commands accept.
+Captures an application's accessibility tree as JSON. Window-owned surfaces are read from a window; on macOS, `menu` and `menubar` are application-owned and need no document window, and `notification-center` reads the open Notification Center panel. Interactive elements get qualified refs that later commands accept.
 
 ```bash
 agent-desktop snapshot [--app NAME] [--window-id ID] [-i] [--compact] [--skeleton] \
@@ -24,7 +24,7 @@ agent-desktop snapshot [--app NAME] [--window-id ID] [-i] [--compact] [--skeleto
   </thead>
   <tbody>
     <tr><td><code>--app NAME</code></td><td>focused app or window</td><td>Application to read. The selected surface determines whether a window is required. See <a href="/desktop/snapshots-and-refs#choose-the-window">Choose the window</a>.</td></tr>
-    <tr><td><code>--window-id ID</code></td><td>none</td><td>Read one window by id from <code>list-windows</code>. For macOS <code>menu</code> and <code>menubar</code>, it selects the owning app.</td></tr>
+    <tr><td><code>--window-id ID</code></td><td>none</td><td>Read one window by id from <code>list-windows</code>. For macOS <code>menu</code> and <code>menubar</code>, it selects the owning app; for <code>notification-center</code>, it selects the panel window.</td></tr>
     <tr><td><code>-i</code>, <code>--interactive-only</code></td><td>off</td><td>Drop leaves without a ref. See <a href="/desktop/snapshots-and-refs#what-a-snapshot-contains">What a snapshot contains</a>.</td></tr>
     <tr><td><code>--compact</code></td><td>off</td><td>Collapse single-child unnamed wrappers.</td></tr>
     <tr><td><code>--include-bounds</code></td><td>off</td><td>Add <code>bounds</code> to each node.</td></tr>
@@ -32,14 +32,14 @@ agent-desktop snapshot [--app NAME] [--window-id ID] [-i] [--compact] [--skeleto
     <tr><td><code>--root REF</code></td><td>none</td><td>Drill into one ref's subtree and replace that region's refs. Cannot combine with <code>--surface</code> or <code>--wait-for</code>. See <a href="/desktop/skeleton-and-drill-down#drill-into-a-region">Drill into a region</a>.</td></tr>
     <tr><td><code>--max-depth N</code></td><td><code>10</code></td><td>Maximum depth, up to 128. See <a href="/desktop/skeleton-and-drill-down#depth-with-max-depth">Depth with max-depth</a>.</td></tr>
     <tr><td><code>--timeout-ms MS</code></td><td><code>3000</code></td><td>Observation deadline. A full snapshot that runs out succeeds with <code>complete: false</code>. See <a href="/desktop/skeleton-and-drill-down#partial-observations">Partial observations</a>.</td></tr>
-    <tr><td><code>--surface KIND</code></td><td><code>window</code></td><td>Read the selected UI surface. On macOS, <code>menu</code> and <code>menubar</code> are application-owned. See <a href="/desktop/surfaces#surface-kinds">Surface kinds</a>.</td></tr>
+    <tr><td><code>--surface KIND</code></td><td><code>window</code></td><td>Read the selected UI surface. On macOS, <code>menu</code> and <code>menubar</code> are application-owned, and <code>notification-center</code> reads the open Notification Center panel. A closed center returns <code>WINDOW_NOT_FOUND</code>. See <a href="/desktop/surfaces#surface-kinds">Surface kinds</a>.</td></tr>
     <tr><td><code>--force-electron-a11y</code></td><td>off</td><td>Assume Chromium renderer accessibility is already forced, which skips the activation guidance.</td></tr>
   </tbody>
 </table>
 
 `data` carries `app`, `snapshot_id`, `ref_count`, `complete`, and `tree`. Window-owned snapshots also carry `window`; macOS application-owned `menu` and `menubar` snapshots, and process-owned snapshots of a background app with no window, omit it. [Snapshots and refs](/desktop/snapshots-and-refs) shows the window-owned shape. With a post-action `--wait-for` ([Configuration](/desktop/configuration#post-action-wait-flags)), a successful snapshot adds `elapsed_ms` and `matched_selector`.
 
-Errors specific to `snapshot`: `INVALID_ARGS` for `--root` with `--surface` or `--wait-for`, a bare ref, `--max-depth` above 128, or an unsupported `--surface` when the platform supports other surfaces; `PLATFORM_NOT_SUPPORTED` when the adapter supports no surfaces; `WINDOW_NOT_FOUND` when a window-owned surface has no window; `APP_NOT_FOUND` when an application-owned surface has no matching app; `AMBIGUOUS_TARGET` when a window-owned lookup has several candidate windows; `ELEMENT_NOT_FOUND` when a macOS application-owned menu surface is absent; `STALE_REF`, `SNAPSHOT_NOT_FOUND`, or `TIMEOUT` for a `--root` drill. See [What a drill refuses](/desktop/skeleton-and-drill-down#what-a-drill-refuses).
+Errors specific to `snapshot`: `INVALID_ARGS` for `--root` with `--surface` or `--wait-for`, a bare ref, `--max-depth` above 128, or an unsupported `--surface` when the platform supports other surfaces; `PLATFORM_NOT_SUPPORTED` when the adapter supports no surfaces; `WINDOW_NOT_FOUND` when a window-owned surface has no window, including a closed macOS `notification-center`, which carries a suggestion to open it; `APP_NOT_FOUND` when an application-owned surface has no matching app; `AMBIGUOUS_TARGET` when a window-owned lookup has several candidate windows; `ELEMENT_NOT_FOUND` when a macOS application-owned menu surface is absent; `STALE_REF`, `SNAPSHOT_NOT_FOUND`, or `TIMEOUT` for a `--root` drill. See [What a drill refuses](/desktop/skeleton-and-drill-down#what-a-drill-refuses).
 Platform limits: supported surfaces and Chromium settle time differ by OS. See [macOS](/desktop/platforms/macos), [Windows](/desktop/platforms/windows), and [Linux](/desktop/platforms/linux).
 
 ## find
@@ -66,7 +66,7 @@ agent-desktop find [--app NAME] [--window-id ID] [--role ROLE] [--name TEXT] [--
     <tr><td><code>--description TEXT</code></td><td>none</td><td>Accessible description.</td></tr>
     <tr><td><code>--native-id ID</code></td><td>none</td><td>Native automation id, such as an <code>AXIdentifier</code> or AutomationId.</td></tr>
     <tr><td><code>--exact</code></td><td>off</td><td>Case-insensitive equality instead of a fuzzy match.</td></tr>
-    <tr><td><code>--state TOKEN[=BOOL]</code></td><td>none</td><td>Filter by a state, repeatable. A bare token means true. Tokens: <code>focused</code>, <code>disabled</code>, <code>secure</code>, <code>expanded</code>, <code>checked</code>, <code>selected</code>, <code>hidden</code>, <code>busy</code>, <code>modal</code>, <code>required</code>, <code>indeterminate</code>, <code>pressed</code>, <code>readonly</code>, <code>offscreen</code>, <code>invalid</code>, <code>multiselectable</code>, <code>haspopup</code>.</td></tr>
+    <tr><td><code>--state TOKEN[=BOOL]</code></td><td>none</td><td>Filter by a state, repeatable. A bare token means true. Tokens: <code>focused</code>, <code>disabled</code>, <code>secure</code>, <code>expanded</code>, <code>collapsed</code>, <code>checked</code>, <code>selected</code>, <code>hidden</code>, <code>busy</code>, <code>modal</code>, <code>required</code>, <code>indeterminate</code>, <code>pressed</code>, <code>readonly</code>, <code>offscreen</code>, <code>invalid</code>, <code>multiselectable</code>, <code>haspopup</code>.</td></tr>
     <tr><td><code>--root REF</code></td><td>none</td><td>Search one ref's subtree. See <a href="/desktop/skeleton-and-drill-down#scope-a-search">Scope a search</a>.</td></tr>
     <tr><td><code>--surface KIND</code></td><td><code>window</code></td><td>Search an overlay. Cannot combine with <code>--root</code>.</td></tr>
     <tr><td><code>--timeout-ms MS</code></td><td><code>5000</code></td><td>Traversal deadline.</td></tr>
@@ -232,10 +232,10 @@ Use the array index, not `id`, with `screenshot --screen`.
 
 ## list-surfaces
 
-Lists the overlays an app presents now: the values `snapshot --surface` and `find --surface` accept for it.
+Lists the open menus and overlay or panel surfaces the selected application instance presents now: the values `snapshot --surface` and `find --surface` accept for it.
 
 ```bash
-agent-desktop list-surfaces [--app NAME]
+agent-desktop list-surfaces [--app NAME] [--window-id ID]
 ```
 
 <table>
@@ -244,14 +244,15 @@ agent-desktop list-surfaces [--app NAME]
   </thead>
   <tbody>
     <tr><td><code>--app NAME</code></td><td>focused app</td><td>Application to inspect.</td></tr>
+    <tr><td><code>--window-id ID</code></td><td>none</td><td>Window id from <code>list-windows</code>; lists the surfaces of the application instance that owns the window.</td></tr>
   </tbody>
 </table>
 
-`data` is `pid` and `surfaces`, each with `id`, `type`, and, when known, `title`, `item_count`, and `unclassified`. [Surfaces](/desktop/surfaces#list-what-is-open) shows an example and explains `unclassified`. Errors: `APP_NOT_FOUND`, `AMBIGUOUS_TARGET` when several instances match, and `TIMEOUT`.
+`data` is `pid` and `surfaces`, each with `id`, `type`, and, when known, `title`, `item_count`, and `unclassified`. [Surfaces](/desktop/surfaces#list-what-is-open) shows an example and explains `unclassified`. On macOS, the list includes window-owned sheets, popovers, and alerts across the application's windows, status-bar menus under `AXExtrasMenuBar`, and system panels such as Control Center and Notification Center, with the Notification Center panel and system service panels classified as `alert`. Ordinary application windows are listed by `list-windows`; a `window` entry here names a window that anchors an overlay. Every `w-<id>` surface it reports is readable with `snapshot --surface <type> --app <app>` or `--window-id <id>`, `snapshot --surface window --window-id <id>`, `list-surfaces --window-id <id>`, `find --surface <type> --app <app>`, and `wait --surface <type> --app <app>`. `list-surfaces`, `wait --surface`, `snapshot --surface`, and saved-ref resolution share one surface classifier. Errors: `APP_NOT_FOUND`, `WINDOW_NOT_FOUND` when `--window-id` names no window, `AMBIGUOUS_TARGET` when several instances match, and `TIMEOUT`.
 
 ## open-system-surface
 
-Raises an OS shell surface, such as the Start menu or Action Center, and returns the window it presents. A surface that is already present returns without being raised again.
+Opens an OS shell surface and returns the window it presents. On macOS, `notification-center` opens Notification Center; `dock` and `menu-bar-extras` are always visible and cannot be opened.
 
 ```bash
 agent-desktop --headed open-system-surface --surface KIND
@@ -262,11 +263,11 @@ agent-desktop --headed open-system-surface --surface KIND
     <tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
   </thead>
   <tbody>
-    <tr><td><code>--surface KIND</code></td><td>required</td><td>The shell surface: <code>start-menu</code>, <code>taskbar</code>, <code>system-tray</code>, <code>system-tray-overflow</code>, <code>action-center</code>, <code>dock</code>, or <code>menu-bar-extras</code>. <code>dock</code> and <code>menu-bar-extras</code> are the macOS kinds.</td></tr>
+    <tr><td><code>--surface KIND</code></td><td>required</td><td>The shell surface to open. Windows and Linux open their shell kinds. macOS opens <code>notification-center</code>; <code>dock</code> and <code>menu-bar-extras</code> return <code>INVALID_ARGS</code> and are read with <code>snapshot --surface</code>.</td></tr>
   </tbody>
 </table>
 
-`data` is `surface`, `disposition`, and on Windows and Linux `window`, with the same fields as a [`list-windows`](/desktop/commands/app-window#list-windows) entry. `disposition` is `not_delivered` when the surface was already presented and nothing was raised, and `delivered_verified` when the adapter raised it and then observed it presented; on macOS the surfaces are always presented, so it is always `not_delivered`. On macOS no window owns the surface, so `data` is `surface` and `disposition` only. This shape comes from the command's unit test:
+`data` is `surface`, `disposition`, and `window` when the surface presents a window, with the same fields as a [`list-windows`](/desktop/commands/app-window#list-windows) entry. `disposition` is `not_delivered` (`retry: "safe"`) when the surface was already presented and nothing was raised, and `delivered_verified` (`retry: "unsafe"`) when the adapter raised it and then observed it presented. On Windows and Linux headless mode refuses the command with `POLICY_DENIED` before anything is raised; pass `--headed`. On macOS, a closed Notification Center is opened through the Clock menu bar item and needs `--headed`; the command returns `delivered_verified` with `data.window`, which carries the panel's `w-<id>`. An open center succeeds headless with `not_delivered` and the same `data.window`. The Dock and the menu bar extras return `INVALID_ARGS` with `not_delivered`, because both are always visible; read them with `snapshot --surface dock` or `snapshot --surface menu-bar-extras`. A kind the OS does not expose returns `INVALID_ARGS`, with the kinds to use in `suggestion` and the alternative in `platform_detail` where one exists. This shape comes from the command's unit test:
 
 ```json
 {
@@ -280,5 +281,3 @@ agent-desktop --headed open-system-surface --surface KIND
   }
 }
 ```
-
-The command takes the foreground, so on Windows and Linux headless mode refuses it with `POLICY_DENIED` before anything is raised; pass `--headed`. A kind the OS does not expose returns `INVALID_ARGS`, with the kinds to use in `suggestion` and the alternative in `platform_detail` where one exists. On macOS, `dock` and `menu-bar-extras` are always on screen, so the command returns them at once, headless, with no `--headed`; open Control Center or Notification Center by clicking its `menu-bar-extras` item. Which kinds open on Windows and Linux is on their platform pages.

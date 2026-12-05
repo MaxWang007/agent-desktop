@@ -31,16 +31,24 @@ fn contains_uses_ascii_fast_path_case_insensitively() {
 #[test]
 fn contains_handles_non_ascii_text() {
     assert!(contains("Résumé", &normalize("rés")));
-    assert_eq!(
-        normalize("  SAVE\tAs\n \u{200e}İ\u{a0}Σ  "),
-        "save as i\u{307} σ"
-    );
+    assert_eq!(normalize("  SAVE\tAs\n \u{200e}İ\u{a0}Σ  "), "save as i σ");
 }
 
 #[test]
 fn matching_ignores_bidirectional_formatting_controls() {
     assert_eq!(normalize("\u{200e}WhatsApp"), normalize("WhatsApp"));
     assert_eq!(normalize("\u{2067}Search\u{2069}"), normalize("Search"));
+}
+
+#[test]
+fn matching_ignores_accents_and_soft_hyphens_in_every_unicode_form() {
+    assert_eq!(normalize("Sin t\u{ed}tulo"), normalize("Sin ti\u{301}tulo"));
+    assert_eq!(normalize("Sin ti\u{301}tulo"), "sin titulo");
+    assert!(contains("Configuraci\u{f3}n", &normalize("configuracion")));
+    assert!(contains("Pingu\u{308}ino", &normalize("pingüino")));
+    assert_eq!(normalize("Micro\u{ad}soft"), "microsoft");
+    assert!(!contains("Bater\u{ed}a", &normalize("bateo")));
+    assert_ne!(normalize("Micro-soft"), normalize("Microsoft"));
 }
 
 #[test]

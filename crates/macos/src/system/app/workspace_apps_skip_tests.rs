@@ -289,3 +289,39 @@ fn scoped_lookup_skips_a_gone_duplicate_of_a_live_app() {
     );
     require_complete(&inventory.skipped).unwrap();
 }
+
+#[test]
+fn a_processless_record_blocks_only_the_lookups_it_could_answer() {
+    use agent_desktop_core::AppInventoryQuery::{All, Exact, NameOrAlias};
+    let safari = json!({"pid":-1,"field":"pid","name":"Safari","bundle_id":"com.apple.Safari","executable":"Safari"});
+    let nameless = json!({"pid":-1,"field":"pid"});
+    let no_bundle = json!({"pid":-1,"field":"pid","name":"Safari","executable":"Safari"});
+    let exact = |name, bundle_id| Exact { name, bundle_id };
+    let blocked = |record: &serde_json::Value, query| {
+        require_complete_for(std::slice::from_ref(record), query).is_err()
+    };
+    for (query, blocks) in [
+        (NameOrAlias("Calculator"), false),
+        (NameOrAlias("Safari"), true),
+        (NameOrAlias("Saf"), true),
+        (NameOrAlias("safari"), true),
+        (NameOrAlias("com.apple.Safari"), true),
+        (exact("Calculator", None), false),
+        (exact("Safari", Some("com.apple.Safari")), true),
+        (exact("Safari", Some("com.example.Other")), false),
+        (All, true),
+    ] {
+        assert_eq!(blocked(&safari, query), blocks, "{query:?}");
+    }
+    assert!(blocked(
+        &no_bundle,
+        exact("Safari", Some("com.apple.Safari"))
+    ));
+    assert!(!blocked(
+        &no_bundle,
+        exact("Calculator", Some("com.apple.calculator"))
+    ));
+    for query in [NameOrAlias("Calculator"), All] {
+        assert!(blocked(&nameless, query), "{query:?}");
+    }
+}

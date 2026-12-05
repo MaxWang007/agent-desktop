@@ -91,10 +91,14 @@ mod imp {
             .flatten()
         };
         let mut observed = None;
-        crate::actions::select::container_select::settled(deadline, || {
-            observed = read();
-            observed != Some(false)
-        });
+        crate::actions::select::container_select::settled_within(
+            deadline,
+            crate::actions::select::selection_write::FULL_SETTLE,
+            || {
+                observed = read();
+                observed != Some(false)
+            },
+        );
         observed
     }
 }

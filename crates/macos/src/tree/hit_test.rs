@@ -71,7 +71,7 @@ mod imp {
         Ok(classification_result(classification, &hit, deadline))
     }
 
-    fn hit_at_position(
+    pub(crate) fn hit_at_position(
         root: &AXElement,
         point: &Point,
         deadline: agent_desktop_core::Deadline,
@@ -268,7 +268,13 @@ mod imp {
                 return Ok(Some(visible));
             }
             if role.as_deref().is_some_and(clips_descendants) {
-                let Some(bounds) = read_bounds_with_deadline(&current, deadline)? else {
+                let bounds = read_bounds_with_deadline(&current, deadline)?;
+                let Some(bounds) = crate::tree::scroll_clip::live_clip_bounds(
+                    &current,
+                    role.as_deref().unwrap_or(""),
+                    bounds,
+                    deadline,
+                ) else {
                     return Ok(None);
                 };
                 let Some(intersection) = intersect_rects(visible, bounds) else {
@@ -354,7 +360,7 @@ mod imp {
 pub(crate) use imp::hit_test_impl;
 
 #[cfg(target_os = "macos")]
-pub(crate) use imp::{hit_test_ax_element, visible_bounds_ax_element};
+pub(crate) use imp::{hit_at_position, hit_test_ax_element, visible_bounds_ax_element};
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "hit_test_tests.rs"]

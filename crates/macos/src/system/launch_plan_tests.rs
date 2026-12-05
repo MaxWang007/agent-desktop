@@ -108,11 +108,11 @@ fn no_attach_refuses_whenever_an_instance_runs() {
 fn plain_arguments_cannot_reach_a_running_instance_so_the_launch_refuses() {
     assert_eq!(
         plan(1, &options(true, false), &arguments(&[], &["--flag"])),
-        LaunchPlan::RefuseArguments
+        LaunchPlan::RefuseProcessInputs
     );
     assert_eq!(
         plan(1, &options(true, false), &arguments(&["/a"], &["--flag"])),
-        LaunchPlan::RefuseArguments
+        LaunchPlan::RefuseProcessInputs
     );
 }
 
@@ -150,4 +150,34 @@ fn a_word_that_names_a_folder_of_the_working_directory_stays_an_argument() {
 
     assert!(classified.documents.is_empty());
     assert_eq!(classified.plain, vec!["src", "Cargo.toml"]);
+}
+
+#[test]
+fn every_combination_of_inputs_never_attaches_with_process_inputs_it_cannot_deliver() {
+    for running in 0..=2_usize {
+        for (attach, activate) in [(true, true), (true, false), (false, false)] {
+            for documents in [false, true] {
+                for plain in [false, true] {
+                    for env in [false, true] {
+                        let mut launch = options(attach, activate);
+                        if env {
+                            launch.env.insert("KEY".into(), "value".into());
+                        }
+                        let classified = arguments(
+                            if documents { &["/a"] } else { &[] },
+                            if plain { &["--flag"] } else { &[] },
+                        );
+                        let planned = plan(running, &launch, &classified);
+                        if running == 1 && attach && (plain || env) {
+                            assert_eq!(
+                                planned,
+                                LaunchPlan::RefuseProcessInputs,
+                                "running={running} attach={attach} activate={activate} documents={documents} plain={plain} env={env}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

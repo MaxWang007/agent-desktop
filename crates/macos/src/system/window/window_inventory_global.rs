@@ -166,16 +166,18 @@ pub(in crate::system) fn assemble_global_windows<S: OwnerSnapshotView>(
 /// window with no area that is not minimized has nothing to see or act on,
 /// even when its owner lists it.
 pub(in crate::system) fn narrow_to_real_global_windows(windows: &mut Vec<WindowInfo>) {
-    windows.retain(|window| {
-        let arealess = window.state.minimized != Some(true)
-            && window
-                .bounds
-                .is_some_and(|bounds| !(bounds.width > 0.0 && bounds.height > 0.0));
-        !arealess
-            && (window.state.visible == Some(true)
-                || window.state.minimized.is_some()
-                || window.state.accessible)
-    });
+    windows.retain(is_real_global_window);
+}
+
+pub(in crate::system) fn is_real_global_window(window: &WindowInfo) -> bool {
+    let arealess = window.state.minimized != Some(true)
+        && window
+            .bounds
+            .is_some_and(|bounds| !(bounds.width > 0.0 && bounds.height > 0.0));
+    !arealess
+        && (window.state.visible == Some(true)
+            || window.state.minimized.is_some()
+            || window.state.accessible)
 }
 
 pub(in crate::system) fn validate_snapshot_pair<S: OwnerSnapshotView>(

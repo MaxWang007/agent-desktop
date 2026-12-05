@@ -1,4 +1,5 @@
 use super::*;
+use crate::tree::surface_search::surface_limit_error;
 use agent_desktop_core::Deadline;
 
 #[test]
@@ -182,19 +183,23 @@ fn process_exit_rejects_menu_reads_before_and_after_observation() {
 #[test]
 fn open_menu_ids_follow_unfiltered_menubar_provenance() {
     let discover = |selected: &[u8]| {
+        let items = vec![
+            ("app/menubar/children/0".into(), 10),
+            ("app/menubar/children/1".into(), 20),
+            ("app/menubar/children/2".into(), 30),
+        ];
         open_menubar_menus_with(
-            &0_u8,
-            |node| {
+            items,
+            &mut |node| {
                 Ok(match node {
-                    0 => vec![10, 20, 30],
                     10 => vec![11, 12],
                     20 => vec![21, 22],
                     30 => vec![31, 32],
-                    _ => unreachable!(),
+                    _ => vec![],
                 })
             },
-            |node| Ok(selected.contains(node)),
-            |node| Ok(node % 10 == 2),
+            &mut |node| Ok(selected.contains(node)),
+            &mut |node| Ok(node % 10 == 2),
         )
         .unwrap()
     };
@@ -208,16 +213,107 @@ fn open_menu_ids_follow_unfiltered_menubar_provenance() {
 
 #[test]
 fn incomplete_selected_menu_children_cannot_produce_an_empty_or_partial_inventory() {
+    let items = vec![
+        ("app/menubar/children/0".into(), 1_u8),
+        ("app/menubar/children/1".into(), 2_u8),
+    ];
     let error = open_menubar_menus_with(
-        &0_u8,
-        |node| match node {
-            0 => Ok(vec![1, 2]),
+        items,
+        &mut |node| match node {
             1 => Ok(vec![3]),
             _ => Err(surface_limit_error()),
         },
-        |_| Ok(true),
-        |_| Ok(true),
+        &mut |_| Ok(true),
+        &mut |_| Ok(true),
     )
     .unwrap_err();
     assert_eq!(error.details.unwrap()["complete"], false);
+}
+
+const DIRECT_MENU: &str = "app/extras-menubar/children/0/children/0";
+const GROUPED_MENU: &str = "app/extras-menubar/children/0/children/0/children/0";
+
+fn extras_menus(
+    node: impl FnMut(&u8) -> Result<MenuBarNode, AdapterError>,
+    selected: &'static [u8],
+    is_menu: impl FnMut(&u8) -> Result<bool, AdapterError>,
+) -> Vec<(String, u8)> {
+    let (mut node, mut is_menu) = (node, is_menu);
+    let mut selected = |value: &u8| Ok(selected.contains(value));
+    let mut children = children_of;
+    let items = status_items_with(&0, "app/extras-menubar", &mut children, &mut node).unwrap();
+    open_menubar_menus_with(items, &mut children, &mut selected, &mut is_menu).unwrap()
+}
+
+fn children_of(value: &u8) -> Result<Vec<u8>, AdapterError> {
+    Ok(match value {
+        0 => vec![1],
+        1 => vec![2],
+        2 => vec![3],
+        _ => vec![],
+    })
+}
+
+fn items_among(
+    items: &'static [u8],
+    wrappers: &'static [u8],
+) -> impl FnMut(&u8) -> Result<MenuBarNode, AdapterError> {
+    move |value| {
+        Ok(if items.contains(value) {
+            MenuBarNode::Item
+        } else if wrappers.contains(value) {
+            MenuBarNode::Wrapper
+        } else {
+            MenuBarNode::Other
+        })
+    }
+}
+
+fn bounds(width: f64) -> agent_desktop_core::Rect {
+    agent_desktop_core::Rect {
+        x: 401.0,
+        y: 187.0,
+        width,
+        height: 200.0,
+    }
+}
+
+#[test]
+fn a_selected_extras_status_item_reports_its_open_menu() {
+    let hidden = bounds(300.0);
+    let direct = extras_menus(items_among(&[1], &[]), &[1], |v| Ok(*v == 2));
+    let grouped = extras_menus(items_among(&[2], &[1]), &[2], |v| Ok(*v == 3));
+    let closed = extras_menus(items_among(&[1], &[]), &[], |v| Ok(*v == 2));
+    let invisible = extras_menus(items_among(&[1], &[]), &[1], |_| {
+        Ok(menu_visible(None, Some(true), Some(hidden)))
+    });
+
+    assert_eq!(direct, [(DIRECT_MENU.into(), 2)]);
+    assert_eq!(grouped, [(GROUPED_MENU.into(), 3)]);
+    assert!(closed.is_empty());
+    assert!(invisible.is_empty());
+}
+
+#[test]
+fn extras_bar_node_accepts_both_status_item_roles_and_grouping_wrappers() {
+    for role in ["AXMenuBarItem", "AXMenuItem"] {
+        assert_eq!(extras_bar_node(Some(role)), MenuBarNode::Item);
+    }
+    for role in ["AXGroup", "AXGenericElement", "AXSplitGroup"] {
+        assert_eq!(extras_bar_node(Some(role)), MenuBarNode::Wrapper);
+    }
+    assert_eq!(extras_bar_node(Some("AXButton")), MenuBarNode::Other);
+    assert_eq!(extras_bar_node(None), MenuBarNode::Other);
+}
+
+#[test]
+fn a_menu_needs_visible_bounds_to_count_as_open() {
+    let open = bounds(300.0);
+    let empty = bounds(0.0);
+
+    assert!(menu_visible(None, Some(false), Some(open)));
+    assert!(!menu_visible(Some(false), Some(false), Some(open)));
+    assert!(!menu_visible(None, Some(true), Some(open)));
+    assert!(!menu_visible(None, None, None));
+    assert!(!menu_visible(Some(true), Some(false), Some(empty)));
 }

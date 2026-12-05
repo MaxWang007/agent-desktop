@@ -28,7 +28,7 @@ agent-desktop press return --app gnome-calculator
   </tbody>
 </table>
 
-The combo is lowercased and stripped of spaces, so `Ctrl + A` is `ctrl+a`. Modifiers are `meta` (aliases `cmd`, `command`, `super`, `win`: Command on macOS, the Windows key on Windows, Super on Linux), `ctrl` (`control`), `alt` (`option`), and `shift`. A bare uppercase letter adds Shift. Key names that work everywhere are `return`, `escape`, `tab`, `space`, `delete`, `up`, `down`, `left`, `right`, and `f1` to `f12`. Copy is `cmd+c` on macOS and `ctrl+c` elsewhere.
+The combo is lowercased and stripped of spaces, so `Ctrl + A` is `ctrl+a`. Modifiers are `meta` (aliases `cmd`, `command`, `super`, `win`: Command on macOS, the Windows key on Windows, Super on Linux), `ctrl` (`control`), `alt` (`option`), and `shift`. Side-specific names press one physical key and take any neutral alias behind the leading `l` or `r`: `lcmd`/`rcmd`, `lwin`/`rwin`, `lsuper`/`rsuper`, `lalt`/`ralt`, `lopt`/`ropt`, `lctrl`/`rctrl`, `lshift`/`rshift`. The last token may be one, so `lcmd+rcmd` holds both Command keys; on macOS the app sees which side, on Windows and Linux the left or right key is pressed. A combo with a side name never uses a menu shortcut. Every key pressed is released on every exit path. A bare uppercase letter adds Shift. Key names that work everywhere are `return`, `escape`, `tab`, `space`, `delete`, `up`, `down`, `left`, `right`, and `f1` to `f12`. Copy is `cmd+c` on macOS and `ctrl+c` elsewhere.
 
 Keys are physical keyboard input. An unscoped press, with neither `--app` nor `--window-id`, needs `--headed`, because it sends keys to whichever window has focus. The result is always `delivered_unverified`, because delivery does not prove the shortcut did anything:
 

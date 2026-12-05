@@ -86,15 +86,27 @@ impl OwnedSheet {
 /// effect witness, and for `AXOpen` the sheet that encloses the target.
 pub(crate) struct ActivationState {
     witness: Option<EffectWitness>,
+    role: Option<String>,
     sheet: Option<OwnedSheet>,
 }
 
 impl ActivationState {
     pub(crate) fn capture(element: &AXElement, action: &str, deadline: Deadline) -> Self {
+        let (witness, role) =
+            match crate::actions::effect_witness::read_local_with_role(element, deadline) {
+                Ok((witness, role)) => (Some(witness), role),
+                Err(_) => (None, None),
+            };
         Self {
-            witness: activation_effect::focus_state(element, deadline),
+            witness,
+            role,
             sheet: OwnedSheet::capture(element, action, deadline),
         }
+    }
+
+    /// The target role read with the witness, when it was readable.
+    pub(crate) fn role(&self) -> Option<&str> {
+        self.role.as_deref()
     }
 
     /// A sheet read as gone from its owning window is a strong observation:

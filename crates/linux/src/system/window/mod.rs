@@ -11,7 +11,7 @@ pub(crate) mod window_id;
 pub(super) mod window_ids;
 pub(super) mod window_listing;
 pub(super) mod window_op;
-pub(super) mod window_ops;
+pub(crate) mod window_ops;
 pub(super) mod window_order;
 pub(crate) mod window_position;
 pub(super) mod window_report;

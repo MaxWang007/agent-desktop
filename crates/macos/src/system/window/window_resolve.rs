@@ -88,12 +88,15 @@ fn locate_verified_record_until(
     win: &WindowInfo,
     deadline: Deadline,
 ) -> Result<(i64, WindowRecord), AdapterError> {
-    let window_number = parse_window_number(&win.id).ok_or_else(|| invalid_window_id(&win.id))?;
-    let record =
-        crate::system::window::cg_window_exact::exact_window_record_until(window_number, deadline)?
-            .ok_or_else(|| window_not_found(&win.id))?;
+    let record = exact_record(&win.id, deadline)?;
     verify_window_record(win, &record)?;
-    Ok((window_number, record))
+    Ok((record.window_number, record))
+}
+
+pub(crate) fn exact_record(id: &str, deadline: Deadline) -> Result<WindowRecord, AdapterError> {
+    let window_number = parse_window_number(id).ok_or_else(|| invalid_window_id(id))?;
+    crate::system::window::cg_window_exact::exact_window_record_until(window_number, deadline)?
+        .ok_or_else(|| window_not_found(id))
 }
 
 pub(crate) fn verify_window_identity_until(
@@ -101,10 +104,7 @@ pub(crate) fn verify_window_identity_until(
     evidence: WindowIdentityEvidence<'_>,
     deadline: Deadline,
 ) -> Result<(), AdapterError> {
-    let window_number = parse_window_number(id).ok_or_else(|| invalid_window_id(id))?;
-    let record =
-        crate::system::window::cg_window_exact::exact_window_record_until(window_number, deadline)?
-            .ok_or_else(|| window_not_found(id))?;
+    let record = exact_record(id, deadline)?;
     if !window_record_matches_source(&record, &evidence) {
         return Err(window_identity_mismatch(id));
     }

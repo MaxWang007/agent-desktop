@@ -59,6 +59,9 @@ fn resolve_exact_id(
         .into_iter()
         .filter(|window| window.id == window_id)
         .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        candidates = exact_surface_candidates(window_id, owners.as_deref(), adapter, deadline)?;
+    }
     if let Some(owners) = owners.as_deref() {
         candidates.retain(|window| {
             owners.iter().any(|owner| {
@@ -126,9 +129,49 @@ fn missing_window_error(
         ErrorCode::WindowNotFound,
         format!("Window '{window_id}' was not found"),
     )
-    .with_suggestion("Run 'list-windows' to refresh window IDs, then retry.")
+    .with_suggestion(
+        "Run 'list-windows' or 'list-surfaces' to refresh window and surface IDs, then retry.",
+    )
     .unsent()
     .into()
+}
+
+const SURFACE_WINDOW_KINDS: [crate::SnapshotSurface; 3] = [
+    crate::SnapshotSurface::Alert,
+    crate::SnapshotSurface::Sheet,
+    crate::SnapshotSurface::Popover,
+];
+
+fn exact_surface_candidates(
+    window_id: &str,
+    owners: Option<&[AppInfo]>,
+    adapter: &dyn PlatformAdapter,
+    deadline: Deadline,
+) -> Result<Vec<WindowInfo>, AppError> {
+    let Some(owners) = owners else {
+        return Ok(adapter
+            .window_by_id(window_id, deadline)?
+            .filter(|window| window.id == window_id)
+            .into_iter()
+            .collect());
+    };
+    let mut matched = Vec::new();
+    for owner in owners {
+        let process = process_identity(owner)?;
+        for surface in SURFACE_WINDOW_KINDS {
+            match adapter.recorded_surface_window(process.clone(), window_id, surface, deadline) {
+                Ok(Some(mut window)) => {
+                    window.app = owner.name.clone();
+                    matched.push(window);
+                    break;
+                }
+                Ok(None) => {}
+                Err(error) if error.code == ErrorCode::WindowNotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(matched)
 }
 
 #[cfg(test)]

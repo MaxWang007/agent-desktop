@@ -19,8 +19,9 @@ jobs:
   check-release:
     name: Check for new version
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 70
     permissions:
+      actions: read
       contents: write
     outputs:
       tag_name: ${{ steps.prepare.outputs.tag_name }}
@@ -44,7 +45,7 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.sha }}
 
-      - name: Validate release metadata and create immutable tag
+      - name: Validate metadata, wait for checks, and create immutable tag
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
@@ -725,6 +726,17 @@ jobs:
       id-token: write        # Sigstore OIDC exchange
       attestations: write    # write provenance bundle back to GitHub
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
       - name: Download all artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -736,21 +748,14 @@ jobs:
           cat ./*.sha256 > checksums.txt
           cat checksums.txt
 
-      - name: Upload assets to GitHub Release
+      - name: Publish the tagged changelog and release assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ needs.check-release.outputs.tag_name }}
-        run: |
-          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" \
-              --verify-tag \
-              --title "$TAG_NAME" \
-              --generate-notes
-          fi
-          gh release upload "$TAG_NAME" \
-            ./*.tar.gz ./*.zip checksums.txt \
-            --clobber
+          RELEASE_VERSION: ${{ needs.check-release.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ needs.check-release.outputs.source_sha }}
+          RELEASE_WORKFLOW_SHA: ${{ github.sha }}
+        run: bash scripts/publish-github-release.sh
 
       - name: Assert the release's exact asset set
         env:

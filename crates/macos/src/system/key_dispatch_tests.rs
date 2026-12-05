@@ -74,6 +74,22 @@ fn focus_authorized_press_keeps_menu_shortcuts_for_modified_keys() {
     let headed = agent_desktop_core::InteractionPolicy::headed();
     assert!(uses_menu_shortcut(&key("n", vec![Modifier::Meta]), headed));
     assert!(!uses_menu_shortcut(&key("n", Vec::new()), headed));
+    for side in [
+        Modifier::LeftMeta,
+        Modifier::RightMeta,
+        Modifier::LeftCtrl,
+        Modifier::RightCtrl,
+        Modifier::LeftAlt,
+        Modifier::RightAlt,
+        Modifier::LeftShift,
+        Modifier::RightShift,
+    ] {
+        assert!(!uses_menu_shortcut(&key("n", vec![side.clone()]), headed));
+        assert!(!uses_menu_shortcut(
+            &key("n", vec![Modifier::Meta, side]),
+            headed
+        ));
+    }
 }
 
 #[test]

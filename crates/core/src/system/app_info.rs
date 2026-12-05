@@ -50,36 +50,14 @@ impl AppInfo {
     }
 }
 
+/// Whether `actual` names the application `expected` names: equal in the
+/// shared folded form, with or without a trailing `.exe`. Whitespace stays
+/// exact, so two names that differ only in spacing remain two applications.
 pub fn app_name_matches(actual: &str, expected: &str) -> bool {
-    matches_exact_or_with_exe_suffix(actual, expected)
-}
-
-fn matches_exact_or_with_exe_suffix(actual: &str, expected: &str) -> bool {
-    if matches_after_filtering(actual, expected) {
-        return true;
-    }
-    if expected.ends_with(".exe") {
-        return false;
-    }
-    let expected_with_exe = format!("{}.exe", expected);
-    matches_after_filtering(actual, &expected_with_exe)
-}
-
-fn matches_after_filtering(actual: &str, expected: &str) -> bool {
-    let mut actual_chars = actual
-        .chars()
-        .filter(|character| !crate::tree::search_text::is_bidirectional_control(*character));
-    let mut expected_chars = expected
-        .chars()
-        .filter(|character| !crate::tree::search_text::is_bidirectional_control(*character));
-    loop {
-        match (actual_chars.next(), expected_chars.next()) {
-            (Some(actual_char), Some(expected_char))
-                if actual_char.eq_ignore_ascii_case(&expected_char) => {}
-            (None, None) => return true,
-            _ => return false,
-        }
-    }
+    use crate::tree::search_text::folded;
+    folded(actual).eq(folded(expected))
+        || (!expected.ends_with(".exe")
+            && folded(actual).eq(folded(expected).chain(".exe".chars())))
 }
 
 #[cfg(test)]
@@ -100,6 +78,16 @@ mod tests {
     #[test]
     fn matches_by_exact_name() {
         assert!(app("Fixture", None).matches_identifier("Fixture"));
+    }
+
+    #[test]
+    fn app_names_match_across_accents_and_soft_hyphens() {
+        assert!(app_name_matches("Micro\u{ad}soft Word", "microsoft word"));
+        assert!(app_name_matches("Caf\u{e9}", "Cafe\u{301}"));
+        assert!(app_name_matches("Caf\u{e9}.exe", "cafe"));
+        assert!(!app_name_matches("Micro-soft", "Microsoft"));
+        assert!(!app_name_matches("Łódź", "Lodz"));
+        assert!(!app_name_matches("Søren", "Soren"));
     }
 
     #[test]

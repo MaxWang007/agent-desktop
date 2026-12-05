@@ -1,6 +1,4 @@
-use agent_desktop_core::{
-    AdapterError, CursorOverlayControl, CursorOverlayStyle, Point as CursorPoint,
-};
+use agent_desktop_core::{AdapterError, CursorOverlayStyle, Point as CursorPoint};
 use x11rb::connection::Connection;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::*;
@@ -9,14 +7,33 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use super::{checked, error, replied};
 
-pub(super) struct Overlay {
-    pub(super) connection: RustConnection,
-    pub(super) window: Window,
-    pub(super) point: CursorPoint,
+const CARET_WIDTH: u16 = 2;
+
+/// One override-redirect ARGB window on its own X connection, so the server
+/// destroys it when the connection ends, however the process ends.
+pub(in crate::system::overlay) struct Overlay {
+    connection: RustConnection,
+    window: Window,
+    pub(in crate::system::overlay) point: CursorPoint,
+}
+
+/// What a window shows: a filled outline over a `width` by `height` pixmap.
+/// The window takes the polygon's silhouette, so nothing else is drawn on.
+pub(in crate::system::overlay) struct Shape {
+    pub(in crate::system::overlay) polygon: Vec<Point>,
+    pub(in crate::system::overlay) width: u16,
+    pub(in crate::system::overlay) height: u16,
+    pub(in crate::system::overlay) fill: [f64; 3],
+    pub(in crate::system::overlay) rim: [f64; 3],
 }
 
 impl Overlay {
-    pub(super) fn open(display: &str) -> Result<Self, AdapterError> {
+    /// Creates the window unmapped, tagged with `owner` so stacking and
+    /// capture can tell it from an application's window.
+    pub(in crate::system::overlay) fn open(
+        display: &str,
+        owner: &[u8],
+    ) -> Result<Self, AdapterError> {
         let (connection, index) = super::connect(display)?;
         let screen = &connection.setup().roots[index];
         let argb_visual = super::visual::argb_visual(&connection, index)?;
@@ -69,6 +86,14 @@ impl Overlay {
             AtomEnum::STRING,
             b"agent-desktop cursor overlay",
         ))?;
+        let atom = replied(connection.intern_atom(false, super::OWNER))?.atom;
+        checked(connection.change_property8(
+            PropMode::REPLACE,
+            window,
+            atom,
+            AtomEnum::STRING,
+            owner,
+        ))?;
         checked(connection.shape_rectangles(
             SO::SET,
             SK::INPUT,
@@ -89,18 +114,14 @@ impl Overlay {
         })
     }
 
-    pub(super) fn update(&mut self, control: &CursorOverlayControl) -> Result<(), AdapterError> {
+    /// Moves the window to `point`, above its siblings, and maps it. Returns
+    /// once the server has handled the requests.
+    pub(in crate::system::overlay) fn place(
+        &mut self,
+        point: CursorPoint,
+    ) -> Result<(), AdapterError> {
+        self.point = point;
         let connection = &self.connection;
-        if control.is_hide() {
-            checked(connection.unmap_window(self.window))?;
-            return Ok(());
-        }
-        if let Some(instruction) = control.instruction() {
-            self.point = instruction.destination().clone();
-        }
-        if let Some(style) = control.style() {
-            self.paint(style)?;
-        }
         checked(
             connection.configure_window(
                 self.window,
@@ -110,19 +131,30 @@ impl Overlay {
                     .stack_mode(StackMode::ABOVE),
             ),
         )?;
-        checked(connection.map_window(self.window))?;
+        self.set_mapped(true)
+    }
+
+    pub(in crate::system::overlay) fn set_mapped(&self, mapped: bool) -> Result<(), AdapterError> {
+        let connection = &self.connection;
+        if mapped {
+            checked(connection.map_window(self.window))?;
+        } else {
+            checked(connection.unmap_window(self.window))?;
+        }
         replied(connection.get_input_focus())?;
         Ok(())
     }
 
-    fn paint(&self, style: &CursorOverlayStyle) -> Result<(), AdapterError> {
-        if !style.images().is_empty() {
-            return Err(AdapterError::not_supported("custom cursor images on X11"));
-        }
+    /// Destroys the window and returns once the server has done so.
+    pub(in crate::system::overlay) fn destroy(self) -> Result<(), AdapterError> {
+        checked(self.connection.destroy_window(self.window))?;
+        replied(self.connection.get_input_focus())?;
+        Ok(())
+    }
+
+    pub(in crate::system::overlay) fn paint(&self, shape: &Shape) -> Result<(), AdapterError> {
         let connection = &self.connection;
-        let scale = style.size();
-        let width = (24.0 * scale).ceil() as u16;
-        let height = (32.0 * scale).ceil() as u16;
+        let (width, height, polygon) = (shape.width, shape.height, &shape.polygon);
         let pixmap = connection.generate_id().map_err(error)?;
         checked(connection.create_pixmap(32, pixmap, self.window, width, height))?;
         let gc = connection.generate_id().map_err(error)?;
@@ -137,21 +169,6 @@ impl Overlay {
                 height,
             }],
         ))?;
-        let polygon: Vec<Point> = [
-            (0., 0.),
-            (0., 24.),
-            (6., 18.),
-            (11., 29.),
-            (16., 26.),
-            (11., 16.),
-            (21., 16.),
-        ]
-        .into_iter()
-        .map(|(x, y)| Point {
-            x: (x * scale) as i16,
-            y: (y * scale) as i16,
-        })
-        .collect();
         let color = |rgb: [f64; 3]| {
             0xff000000
                 | ((rgb[0] * 255.0).round() as u32) << 16
@@ -159,19 +176,19 @@ impl Overlay {
                 | (rgb[2] * 255.0).round() as u32
         };
         connection
-            .change_gc(gc, &ChangeGCAux::new().foreground(color(style.fill_rgb())))
+            .change_gc(gc, &ChangeGCAux::new().foreground(color(shape.fill)))
             .map_err(error)?;
         checked(connection.fill_poly(
             pixmap,
             gc,
             PolyShape::NONCONVEX,
             CoordMode::ORIGIN,
-            &polygon,
+            polygon,
         ))?;
         let mut outline = polygon.clone();
         outline.push(polygon[0]);
         connection
-            .change_gc(gc, &ChangeGCAux::new().foreground(color(style.rim_rgb())))
+            .change_gc(gc, &ChangeGCAux::new().foreground(color(shape.rim)))
             .map_err(error)?;
         checked(connection.poly_line(CoordMode::ORIGIN, pixmap, gc, &outline))?;
         checked(
@@ -193,28 +210,57 @@ impl Overlay {
             self.window,
             0,
             0,
-            &silhouette(&polygon, height),
+            &silhouette(polygon, height),
         ))?;
         checked(connection.clear_area(false, self.window, 0, 0, 0, 0))?;
         checked(connection.free_gc(gc))?;
         checked(connection.free_pixmap(pixmap))?;
         Ok(())
     }
+}
 
-    pub(super) fn retain(self, owner: &[u8]) -> Result<(), AdapterError> {
-        let atom = replied(self.connection.intern_atom(false, super::OWNER))?.atom;
-        checked(self.connection.change_property8(
-            PropMode::REPLACE,
-            self.window,
-            atom,
-            AtomEnum::STRING,
-            owner,
-        ))?;
-        checked(
-            self.connection
-                .set_close_down_mode(CloseDown::RETAIN_PERMANENT),
-        )?;
-        Ok(())
+impl Shape {
+    /// The arrow, scaled by the style's size.
+    pub(in crate::system::overlay) fn arrow(style: &CursorOverlayStyle) -> Self {
+        let scale = style.size();
+        let polygon = [
+            (0., 0.),
+            (0., 24.),
+            (6., 18.),
+            (11., 29.),
+            (16., 26.),
+            (11., 16.),
+            (21., 16.),
+        ]
+        .into_iter()
+        .map(|(x, y)| Point {
+            x: (x * scale) as i16,
+            y: (y * scale) as i16,
+        })
+        .collect();
+        Self {
+            polygon,
+            width: (24.0 * scale).ceil() as u16,
+            height: (32.0 * scale).ceil() as u16,
+            fill: style.fill_rgb(),
+            rim: style.rim_rgb(),
+        }
+    }
+
+    /// The text caret: a bar `CARET_WIDTH` wide and `height` tall in the
+    /// style's accent colour.
+    pub(in crate::system::overlay) fn caret(style: &CursorOverlayStyle, height: u16) -> Self {
+        let (right, bottom) = (CARET_WIDTH as i16 - 1, height as i16);
+        Self {
+            polygon: [(0, 0), (right, 0), (right, bottom), (0, bottom)]
+                .into_iter()
+                .map(|(x, y)| Point { x, y })
+                .collect(),
+            width: CARET_WIDTH,
+            height,
+            fill: style.accent_rgb(),
+            rim: style.accent_rgb(),
+        }
     }
 }
 

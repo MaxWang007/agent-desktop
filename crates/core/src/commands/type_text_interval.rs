@@ -62,21 +62,21 @@ pub(crate) fn execute(
                 request,
                 &per_keystroke,
             )
-            .map(|(value, handle)| {
+            .map(|(value, handle, entry)| {
                 last = value;
-                landed = Some(handle);
+                landed = Some((handle, entry));
             }),
         };
         delivered.map_err(|error| after_partial_delivery(error, index, units.len()))?;
         clock.delivered(slot);
-        if let Some(handle) = landed.filter(|_| index + 1 < units.len()) {
-            burst = Some(
-                burst_around(handle, &args.ref_id, context)
-                    .map_err(|error| after_partial_delivery(error, index + 1, units.len()))?,
-            );
+        if let Some((handle, entry)) = landed {
+            burst = Some(burst_around(handle, entry));
         }
     }
-    if let Some(burst) = &burst {
+    let Some(burst) = burst else {
+        return Ok(with_keystrokes(last, units.len(), interval_ms));
+    };
+    if units.len() > 1 {
         let expected = expected_final_value(&last, &units);
         super::type_text_interval_verify::verify_burst(
             &mut last,
@@ -89,8 +89,7 @@ pub(crate) fn execute(
     if context.wait_selector().is_none() {
         return Ok(value);
     }
-    let entry = crate::commands::helpers::load_ref_entry(&args.ref_id, context)?;
-    crate::commands::helpers::apply_post_action_wait(value, Some(&entry), adapter, context)
+    crate::commands::helpers::apply_post_action_wait(value, Some(&burst.entry), adapter, context)
 }
 
 /// What the field should read once every keystroke has landed, when the first
@@ -146,23 +145,18 @@ struct Burst {
     process: Option<crate::ProcessIdentity>,
 }
 
-fn burst_around(
-    handle: crate::NativeHandle,
-    ref_id: &str,
-    context: &CommandContext,
-) -> Result<Burst, AppError> {
-    let entry = crate::commands::helpers::load_ref_entry(ref_id, context)?;
+fn burst_around(handle: crate::NativeHandle, entry: crate::RefEntry) -> Burst {
     let process = entry
         .process
         .process_instance
         .as_deref()
         .filter(|instance| !instance.is_empty())
         .map(|instance| crate::ProcessIdentity::new(entry.process.pid, instance));
-    Ok(Burst {
+    Burst {
         entry,
         handle,
         process,
-    })
+    }
 }
 
 fn deliver(

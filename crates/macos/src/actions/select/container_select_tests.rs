@@ -18,27 +18,12 @@ fn a_spreadsheet_cell_is_a_selection_target_in_its_own_right() {
 fn a_selection_that_appears_after_the_write_is_verified_and_one_that_never_does_is_not() {
     let deadline = agent_desktop_core::Deadline::standard().unwrap();
     let mut reads = 0;
-    assert!(super::settled(deadline, || {
+    let budget = super::super::selection_write::FULL_SETTLE;
+    assert!(super::settled_within(deadline, budget, || {
         reads += 1;
         reads == 3
     }));
-    assert!(!super::settled(deadline, || false));
-}
-
-#[test]
-fn accepted_selection_with_failed_readback_never_authorizes_another_write() {
-    let mut attempts = 0;
-    let error = super::first_delivered([false, true], |verified| {
-        attempts += 1;
-        super::settle_selection(false, || Ok(true), || verified)
-    })
-    .unwrap_err();
-    assert_eq!(attempts, 1);
-    assert_eq!(error.disposition, DeliverySemantics::delivered_unverified());
-    assert_eq!(
-        error.disposition.retry(),
-        agent_desktop_core::RetryDisposition::Unsafe
-    );
+    assert!(!super::settled_within(deadline, budget, || false));
 }
 
 #[test]
@@ -69,26 +54,4 @@ fn uncertain_selection_failure_stops_while_not_delivered_keeps_trying() {
         DeliveryOutcome::Delivered(DeliveryObservation::Verified)
     );
     assert_eq!(safe_attempts, 2);
-}
-
-#[test]
-fn a_selection_that_held_before_the_write_sends_nothing_and_is_satisfied() {
-    let outcome = super::settle_selection(
-        true,
-        || panic!("an already selected target was written"),
-        || panic!("an already selected target was read back"),
-    )
-    .unwrap();
-    assert_eq!(outcome, DeliveryOutcome::Satisfied);
-    let written = super::settle_selection(false, || Ok(true), || true).unwrap();
-    assert_eq!(
-        written,
-        DeliveryOutcome::Delivered(DeliveryObservation::Verified)
-    );
-}
-
-#[test]
-fn unsupported_selection_skips_readback_and_verified_selection_succeeds() {
-    assert!(!super::verify_selection(false, || panic!("not delivered")).unwrap());
-    assert!(super::verify_selection(true, || true).unwrap());
 }

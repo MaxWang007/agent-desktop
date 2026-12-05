@@ -80,12 +80,12 @@ fn observe_window(
     let mut children = Vec::new();
     let listed = read_array(window, "AXChildren", deadline)?.unwrap_or_default();
     for (index, child) in listed.iter().enumerate() {
-        let Some(kind) = surface_kind(child, deadline)? else {
+        let Some(kind) = super::surface_kind::element_surface_kind(child, deadline)? else {
             continue;
         };
         children.push(ChildSurface {
             number: window_number(child, deadline)?,
-            kind,
+            kind: kind.as_str(),
             title: read_title(child, deadline)?,
             index,
         });
@@ -97,7 +97,8 @@ fn observe_window(
     };
     Ok(WindowObservation {
         number,
-        kind: surface_kind(window, deadline)?,
+        kind: super::surface_kind::element_surface_kind(window, deadline)?
+            .map(|kind| kind.as_str()),
         title: read_title(window, deadline)?,
         children,
         popover,
@@ -197,7 +198,7 @@ pub(crate) fn collect_anchored_surfaces(
         return;
     };
     for (index, child) in listed.unwrap_or_default().iter().enumerate() {
-        let Ok(Some(kind)) = surface_kind(child, deadline) else {
+        let Ok(Some(kind)) = super::surface_kind::element_surface_kind(child, deadline) else {
             continue;
         };
         let Ok(title) = read_title(child, deadline) else {
@@ -206,8 +207,8 @@ pub(crate) fn collect_anchored_surfaces(
         let id = window_number(child, deadline)
             .ok()
             .flatten()
-            .map_or_else(|| format!("target/{kind}/{index}"), surface_id);
-        surfaces.push(surface(id, kind, title));
+            .map_or_else(|| format!("target/{}/{}", kind.as_str(), index), surface_id);
+        surfaces.push(surface(id, kind.as_str(), title));
     }
 }
 
@@ -231,59 +232,6 @@ pub(crate) fn with_anchored(
 
 fn anchors_few_children(count: Option<usize>) -> bool {
     count.is_some_and(|count| (1..=ANCHOR_CHILD_LIMIT).contains(&count))
-}
-
-fn surface_kind(
-    element: &AXElement,
-    deadline: Deadline,
-) -> Result<Option<&'static str>, AdapterError> {
-    let role = read_string(element, "AXRole", deadline)?;
-    let subrole = match role.as_deref() {
-        Some("AXWindow") => read_string(element, "AXSubrole", deadline)?,
-        _ => None,
-    };
-    let dialog = subrole.as_deref() == Some("AXDialog");
-    let (modal, minimized) = if dialog {
-        (
-            crate::tree::surface_read::boolean(element, "AXModal", deadline)?,
-            crate::tree::surface_read::boolean(element, "AXMinimized", deadline)?,
-        )
-    } else {
-        (None, None)
-    };
-    Ok(classify_surface(
-        role.as_deref(),
-        subrole.as_deref(),
-        modal,
-        minimized,
-    ))
-}
-
-/// The kind of surface an element is. `AXDialog` is a window style, not a
-/// prompt: a fixed-size ordinary window carries it too. A dialog is an alert
-/// only when it is modal, and a minimized window is on the Dock, never in
-/// front of the application, so it holds nothing up whatever it carries. A
-/// system dialog is the window a system service opens for an application,
-/// such as the AirDrop panel of a share, and is always an alert. A dialog
-/// subrole belongs to a window, so only a window's subrole is read.
-fn classify_surface(
-    role: Option<&str>,
-    subrole: Option<&str>,
-    modal: Option<bool>,
-    minimized: Option<bool>,
-) -> Option<&'static str> {
-    match subrole {
-        Some("AXSheet") => Some("sheet"),
-        Some("AXPopover") => Some("popover"),
-        Some("AXAlert" | "AXSystemDialog") => Some("alert"),
-        Some("AXDialog") if modal == Some(true) && minimized != Some(true) => Some("alert"),
-        Some("AXDialog") => None,
-        _ => match role {
-            Some("AXSheet") => Some("sheet"),
-            Some("AXPopover") => Some("popover"),
-            _ => None,
-        },
-    }
 }
 
 fn read_title(element: &AXElement, deadline: Deadline) -> Result<Option<String>, AdapterError> {

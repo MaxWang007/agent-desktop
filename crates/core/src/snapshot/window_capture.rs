@@ -59,6 +59,7 @@ pub(crate) fn capture_window(
     opts: &TreeOptions,
     window: &WindowInfo,
     deadline: crate::Deadline,
+    visible_rows: bool,
 ) -> Result<WindowCapture, AppError> {
     let depth = ObservationRequest::snapshot_logical_depth(opts);
     let shallow = depth < crate::refs::resolve_saved_ref::WHOLE_WINDOW_DEPTH;
@@ -76,7 +77,7 @@ pub(crate) fn capture_window(
             Err(reason) => unproven = Some(reason),
         }
     }
-    let observed = observe_window(adapter, opts, window, deadline)?;
+    let observed = observe_window(adapter, opts, window, deadline, visible_rows)?;
     if !needs_whole_window(&observed) {
         return Ok(WindowCapture {
             observed,
@@ -128,15 +129,15 @@ pub(crate) fn capture_application(
     adapter: &dyn PlatformAdapter,
     opts: &TreeOptions,
     app: &AppInfo,
-    surface: crate::SnapshotSurface,
     deadline: crate::Deadline,
+    visible_rows: bool,
 ) -> Result<WindowCapture, AppError> {
     let depth = ObservationRequest::snapshot_logical_depth(opts);
     let shallow = depth < crate::refs::resolve_saved_ref::WHOLE_WINDOW_DEPTH;
     let mut unproven = None;
     if shallow && !adapter.retains_element_tokens() {
         let attempt = census_deadline(deadline);
-        match whole_application(adapter, opts, app, surface, attempt) {
+        match whole_application(adapter, opts, app, opts.surface, attempt) {
             Ok(observed) => {
                 return Ok(WindowCapture {
                     observed,
@@ -147,7 +148,7 @@ pub(crate) fn capture_application(
             Err(reason) => unproven = Some(reason),
         }
     }
-    let observed = observe_application(adapter, opts, app, surface, deadline)?;
+    let observed = observe_application(adapter, opts, app, deadline, visible_rows)?;
     if !needs_whole_window(&observed) {
         return Ok(WindowCapture {
             observed,
@@ -158,7 +159,7 @@ pub(crate) fn capture_application(
     let unproven = match unproven {
         Some(reason) => reason,
         None if !shallow => "the application read was cut short".to_owned(),
-        None => match whole_application(adapter, opts, app, surface, deadline) {
+        None => match whole_application(adapter, opts, app, opts.surface, deadline) {
             Ok(whole) => {
                 return Ok(WindowCapture {
                     observed: whole,
@@ -208,14 +209,18 @@ fn observe_application(
     adapter: &dyn PlatformAdapter,
     opts: &TreeOptions,
     app: &AppInfo,
-    surface: crate::SnapshotSurface,
     deadline: crate::Deadline,
+    visible_rows: bool,
 ) -> Result<ObservedTree, AppError> {
     let options = opts.with_ref_identity_bounds();
-    let request = ObservationRequest::snapshot(&options, deadline).validate()?;
+    let mut request = ObservationRequest::snapshot(&options, deadline).validate()?;
+    request.observation_mode.visible_rows = visible_rows;
     crate::tree::renderer_accessibility::observe_tree(
         adapter,
-        ObservationRoot::Application { app, surface },
+        ObservationRoot::Application {
+            app,
+            surface: opts.surface,
+        },
         &request,
         None,
     )
@@ -240,9 +245,11 @@ fn observe_window(
     opts: &TreeOptions,
     window: &WindowInfo,
     deadline: crate::Deadline,
+    visible_rows: bool,
 ) -> Result<ObservedTree, AppError> {
     let observation_options = opts.with_ref_identity_bounds();
-    let request = ObservationRequest::snapshot(&observation_options, deadline).validate()?;
+    let mut request = ObservationRequest::snapshot(&observation_options, deadline).validate()?;
+    request.observation_mode.visible_rows = visible_rows;
     crate::tree::renderer_accessibility::observe_tree(
         adapter,
         ObservationRoot::Window(window),

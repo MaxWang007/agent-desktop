@@ -74,7 +74,11 @@ mod imp {
         (error == kAXErrorSuccess).then_some(value)
     }
 
-    fn read_count(element: &AXElement, attribute: &str, deadline: Deadline) -> Option<i64> {
+    pub(crate) fn read_count(
+        element: &AXElement,
+        attribute: &str,
+        deadline: Deadline,
+    ) -> Option<i64> {
         copy_value(element, attribute, deadline)?
             .downcast::<CFNumber>()?
             .to_i64()
@@ -124,7 +128,7 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use imp::{read_cell_identifier, read_table_size};
+pub(crate) use imp::{read_cell_identifier, read_count, read_table_size};
 
 #[cfg(test)]
 #[path = "grid_position_tests.rs"]

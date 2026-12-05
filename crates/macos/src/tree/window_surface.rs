@@ -83,6 +83,12 @@ pub(super) fn surface_for_pid_with_window_number(
     if expected_number.is_none() {
         return Ok(None);
     }
+    if !matches!(
+        surface,
+        SnapshotSurface::Sheet | SnapshotSurface::Popover | SnapshotSurface::Alert
+    ) {
+        return Err(AdapterError::not_supported("window-owned surface"));
+    }
     let app = super::properties::element::element_for_pid(pid);
     let mut windows = super::surface_read::elements(&app, "AXWindows", deadline)?;
     if let Some(focused) = super::surfaces::focused_surface_for_pid(pid, deadline)? {
@@ -93,17 +99,7 @@ pub(super) fn surface_for_pid_with_window_number(
         expected_number,
         |window| super::surface_read::elements(window, "AXChildren", deadline),
         |element| {
-            let matches = match surface {
-                SnapshotSurface::Sheet => {
-                    super::surfaces::role_or_subrole_matches(element, "AXSheet", deadline)?
-                }
-                SnapshotSurface::Popover => {
-                    super::surfaces::role_or_subrole_matches(element, "AXPopover", deadline)?
-                }
-                SnapshotSurface::Alert => super::surfaces::is_alert(element, deadline)?,
-                _ => return Err(AdapterError::not_supported("window-owned surface")),
-            };
-            if !matches {
+            if super::surface_kind::element_surface_kind(element, deadline)? != Some(surface) {
                 return Ok(None);
             }
             crate::system::window::window_resolve::ax_window_id_with_deadline(element, deadline)

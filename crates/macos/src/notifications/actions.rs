@@ -148,7 +148,7 @@ fn dismiss_entry(
                 policy,
             ));
         }
-        if let Err(error) = hover_over(&entry.element, deadline) {
+        if let Err(error) = hover_over(&entry.element, policy, deadline) {
             strategy_succeeded(Err(error), deadline)?;
             return Err(all_dismiss_strategies_failed());
         }
@@ -266,9 +266,17 @@ fn action_impl(
 }
 
 #[cfg(target_os = "macos")]
-fn hover_over(el: &crate::tree::AXElement, deadline: Deadline) -> Result<(), AdapterError> {
+fn hover_over(
+    el: &crate::tree::AXElement,
+    policy: InteractionPolicy,
+    deadline: Deadline,
+) -> Result<(), AdapterError> {
     use agent_desktop_core::{MouseButton, MouseEvent, MouseEventKind, Point};
 
+    policy.require(
+        agent_desktop_core::Effect::CursorMove,
+        "notification reveal",
+    )?;
     let bounds = crate::notifications::read::bounds(el, deadline)?
         .ok_or_else(|| AdapterError::internal("Cannot read notification bounds for hover"))?;
 

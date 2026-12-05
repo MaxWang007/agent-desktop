@@ -87,6 +87,7 @@ pub(crate) mod wait_event;
 pub(crate) mod wait_event_filter;
 pub(crate) mod wait_event_input;
 pub(crate) mod wait_mode;
+pub(crate) mod wait_mode_options;
 pub(crate) mod wait_notification;
 pub(crate) mod wait_predicate;
 pub(crate) mod wait_scheduler;

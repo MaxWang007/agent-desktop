@@ -82,6 +82,9 @@ fn execute_global_action(
     request: ActionRequest,
     lease: &InteractionLease,
 ) -> Result<ActionResult, AdapterError> {
+    request
+        .policy
+        .require(agent_desktop_core::Effect::FocusSteal, "global key press")?;
     let Action::PressKey(combo) = request.action else {
         return Err(AdapterError::not_supported("global element action"));
     };

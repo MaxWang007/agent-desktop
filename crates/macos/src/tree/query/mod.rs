@@ -13,6 +13,7 @@ pub(crate) mod node_read;
 pub(crate) mod node_read_context;
 pub(crate) mod read_error;
 mod traversal;
+pub(crate) mod visible_rows;
 
 use crate::tree::AXElement;
 use agent_desktop_core::{
@@ -255,6 +256,9 @@ fn resolve_window_surface(
         }
         SnapshotSurface::Window => {
             crate::system::window::window_resolve::observation_window_element(window, deadline)?
+        }
+        SnapshotSurface::NotificationCenter => {
+            crate::tree::notification_center::resolve_panel_element(window, deadline)?
         }
         SnapshotSurface::Focused => crate::tree::surfaces::focused_surface_for_pid(pid, deadline)?
             .ok_or_else(|| AdapterError::element_not_found("No focused surface found"))?,

@@ -54,8 +54,19 @@ pub(crate) fn elements_for_number(
 ) -> Result<Vec<AXElement>, AdapterError> {
     crate::tree::locator_deadline::remaining(deadline)?;
     let number = crate::system::window::window_resolve::verified_window_number(win, deadline)?;
-    crate::tree::locator_deadline::remaining(deadline)?;
     let pid = crate::system::process::process_identity::to_pid_t(win.pid)?;
+    elements_for_known_number(pid, number, window_use, deadline)
+}
+
+/// The accessibility windows that carry a window number the caller has just
+/// verified against the live window list.
+pub(crate) fn elements_for_known_number(
+    pid: i32,
+    number: i64,
+    window_use: WindowUse,
+    deadline: Deadline,
+) -> Result<Vec<AXElement>, AdapterError> {
+    crate::tree::locator_deadline::remaining(deadline)?;
     let app = element_for_pid(pid);
     let listed = windows_for_pid(pid, deadline)?;
     crate::tree::application_windows::NumberedLookup {

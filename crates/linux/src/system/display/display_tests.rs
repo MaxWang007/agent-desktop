@@ -1,8 +1,8 @@
 use agent_desktop_core::ErrorCode;
 
 use super::{decide, decide_x11, fault_error};
+use crate::system::display::backend::LogicalMonitor;
 use crate::system::display::display_cause::Cause;
-use crate::system::display::display_mutter::LogicalMonitor;
 use crate::system::display::display_server::DisplayServer;
 use crate::system::display::display_unavailable::Unavailable;
 use crate::system::x11::{MonitorFault, X11Monitor};

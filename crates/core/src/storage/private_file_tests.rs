@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-use std::sync::{Mutex, MutexGuard};
+use std::process::Command;
 
 #[test]
 fn fsync_is_enabled_by_default_and_restored_after_an_override() {
@@ -24,33 +24,6 @@ fn fsync_is_enabled_by_default_and_restored_after_an_override() {
         assert!(should_skip_fsync());
     }
     assert!(!should_skip_fsync());
-}
-
-static CURRENT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
-
-struct CurrentDirectoryGuard {
-    previous: PathBuf,
-    _lock: MutexGuard<'static, ()>,
-}
-
-impl CurrentDirectoryGuard {
-    fn enter(target: &Path) -> Self {
-        let lock = CURRENT_DIRECTORY_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous = std::env::current_dir().unwrap();
-        std::env::set_current_dir(target).unwrap();
-        Self {
-            previous,
-            _lock: lock,
-        }
-    }
-}
-
-impl Drop for CurrentDirectoryGuard {
-    fn drop(&mut self) {
-        let _ = std::env::set_current_dir(&self.previous);
-    }
 }
 
 fn directory(label: &str) -> PathBuf {
@@ -342,15 +315,33 @@ fn private_lock_creates_and_reopens_the_lock_file() {
 
 #[test]
 fn user_write_accepts_a_bare_relative_filename() {
+    const CHILD_DIR: &str = "AGENT_DESKTOP_BARE_FILENAME_TEST_DIR";
+    if let Some(directory) = std::env::var_os(CHILD_DIR) {
+        write_user_atomic(Path::new("bare-name.txt"), b"relative").unwrap();
+
+        assert_eq!(std::fs::read("bare-name.txt").unwrap(), b"relative");
+        assert!(Path::new(&directory).join("bare-name.txt").is_file());
+        return;
+    }
+
     let directory = directory("bare-relative");
-    let guard = CurrentDirectoryGuard::enter(&directory);
-
-    write_user_atomic(Path::new("bare-name.txt"), b"relative").unwrap();
-
-    assert_eq!(std::fs::read("bare-name.txt").unwrap(), b"relative");
-    assert!(directory.join("bare-name.txt").is_file());
-    drop(guard);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "storage::private_file::tests::user_write_accepts_a_bare_relative_filename",
+            "--nocapture",
+        ])
+        .env(CHILD_DIR, &directory)
+        .current_dir(&directory)
+        .output()
+        .unwrap();
     std::fs::remove_dir_all(directory).unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "relative-path subprocess failed\nstdout: {stdout}\nstderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

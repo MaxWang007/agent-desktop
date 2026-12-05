@@ -1,14 +1,6 @@
-use agent_desktop_core::{
-    AdapterError, Deadline, ErrorCode, InteractionPolicy, KeyCombo, ProcessIdentity,
-};
+use agent_desktop_core::{AdapterError, Deadline, InteractionPolicy, KeyCombo, ProcessIdentity};
 
 const CLEANUP_TIMEOUT_MS: u64 = 2_000;
-
-/// The `AXIdentifier` of the OS clock status item in the menu bar extras: a
-/// system status-item identity, not an app name, so it reads the same in
-/// every system language.
-#[cfg(target_os = "macos")]
-const CLOCK_STATUS_ITEM_IDENTIFIER: &str = "com.apple.menuextra.clock";
 
 pub(crate) fn close_session<T>(
     session: NcSession,
@@ -57,9 +49,7 @@ impl NcSession {
         policy: InteractionPolicy,
         deadline: Deadline,
     ) -> Result<Self, AdapterError> {
-        if let Some(pid) = nc_pid(deadline)?
-            && is_nc_open(pid, deadline)
-        {
+        if let Some(pid) = crate::tree::notification_center::is_open(deadline)? {
             return Ok(Self {
                 pid,
                 close_pending: false,
@@ -68,15 +58,17 @@ impl NcSession {
             });
         }
         if !policy.is_headed() {
-            return Err(closed_center_policy_error(policy));
+            return Err(crate::tree::notification_center::closed_center_policy_error(policy));
         }
         let previous_app = frontmost_app(deadline)?;
         Self::open_with(
             previous_app,
             deadline,
             NcSessionOps {
-                open: open_nc,
-                wait_until_ready: wait_for_nc_ready,
+                open: move |deadline| {
+                    crate::tree::notification_center::trigger_clock(policy, deadline)
+                },
+                wait_until_ready,
                 close: close_nc,
                 reactivate: reactivate_app,
             },
@@ -161,19 +153,6 @@ impl NcSession {
     }
 }
 
-fn closed_center_policy_error(policy: InteractionPolicy) -> AdapterError {
-    AdapterError::policy_denied_for_policy(
-        "Notification Center is closed and observation cannot open it in headless mode",
-        policy,
-    )
-    .with_suggestion(format!(
-        "You can open Notification Center yourself. {}",
-        agent_desktop_core::headed_mode_suggestion(
-            "opens Notification Center and changes desktop focus"
-        )
-    ))
-}
-
 impl Drop for NcSession {
     fn drop(&mut self) {
         if !self.cleanup_on_drop {
@@ -226,91 +205,10 @@ fn merge_cleanup_results(
 }
 
 #[cfg(target_os = "macos")]
-fn nc_pid(deadline: Deadline) -> Result<Option<i32>, AdapterError> {
-    let mut command = std::process::Command::new("/usr/bin/pgrep");
-    command.arg("-x").arg("NotificationCenter");
-    let output = crate::system::process::run_with_deadline(
-        &mut command,
-        "pgrep NotificationCenter",
-        deadline.capped(std::time::Duration::from_secs(1)),
-    );
-    nc_pid_from_output(output)
-}
-
-#[cfg(target_os = "macos")]
-fn nc_pid_from_output(
-    output: Result<std::process::Output, AdapterError>,
-) -> Result<Option<i32>, AdapterError> {
-    let output = output?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .lines()
-        .next()
-        .and_then(|line| line.trim().parse::<i32>().ok()))
-}
-
-#[cfg(target_os = "macos")]
-fn is_nc_open(pid: i32, deadline: Deadline) -> bool {
-    use crate::tree::element_for_pid;
-
-    let app = element_for_pid(pid);
-    let windows = crate::notifications::read::children_for_attribute(&app, "AXWindows", deadline)
-        .unwrap_or_default();
-    !windows.is_empty()
-}
-
-#[cfg(target_os = "macos")]
-fn clock_status_item_index(identifiers: &[Option<String>]) -> Option<usize> {
-    identifiers
-        .iter()
-        .position(|identifier| identifier.as_deref() == Some(CLOCK_STATUS_ITEM_IDENTIFIER))
-}
-
-#[cfg(target_os = "macos")]
-fn open_nc(deadline: Deadline) -> Result<(), AdapterError> {
-    for menu_bar in crate::tree::shell_surface::extras_menu_bars(deadline)? {
-        let children = crate::notifications::read::children(&menu_bar, deadline)?;
-        let identifiers = children
-            .iter()
-            .map(|child| crate::notifications::read::string(child, "AXIdentifier", deadline))
-            .collect::<Result<Vec<_>, _>>()?;
-        let Some(index) = clock_status_item_index(&identifiers) else {
-            continue;
-        };
-        if !crate::actions::ax_helpers::try_ax_action_or_err(&children[index], "AXPress", deadline)?
-        {
-            return Err(AdapterError::new(
-                ErrorCode::ActionFailed,
-                "The clock status item did not accept AXPress",
-            )
-            .with_disposition(agent_desktop_core::DeliverySemantics::not_delivered()));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        return Ok(());
-    }
-    Err(AdapterError::new(
-        ErrorCode::ActionFailed,
-        format!(
-            "The clock status item ({CLOCK_STATUS_ITEM_IDENTIFIER}) is not in the menu bar extras"
-        ),
-    )
-    .with_disposition(agent_desktop_core::DeliverySemantics::not_delivered())
-    .with_suggestion(
-        "The clock status item opens Notification Center; make sure it is visible in the menu bar, then retry",
-    ))
-}
-
-#[cfg(target_os = "macos")]
 fn close_nc(deadline: Deadline) -> Result<(), AdapterError> {
     use crate::input::keyboard;
 
-    let Some(pid) = nc_pid(deadline)? else {
-        return Ok(());
-    };
-    if !is_nc_open(pid, deadline) {
+    if crate::tree::notification_center::is_open(deadline)?.is_none() {
         return Ok(());
     }
     let combo = KeyCombo {
@@ -322,25 +220,12 @@ fn close_nc(deadline: Deadline) -> Result<(), AdapterError> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn wait_until_ready(deadline: Deadline) -> Result<i32, AdapterError> {
+    let window = crate::tree::notification_center::wait_until_open(deadline)?;
+    crate::system::process::process_identity::to_pid_t(window.pid)
+}
+
 #[cfg(all(test, target_os = "macos"))]
 #[path = "nc_session_tests.rs"]
 mod tests;
-
-#[cfg(target_os = "macos")]
-fn wait_for_nc_ready(deadline: Deadline) -> Result<i32, AdapterError> {
-    let poll = std::time::Duration::from_millis(50);
-
-    loop {
-        if let Some(pid) = nc_pid(deadline)? {
-            if is_nc_open(pid, deadline) {
-                return Ok(pid);
-            }
-        }
-        if deadline.is_expired() {
-            return Err(AdapterError::timeout(
-                "Notification Center did not open within the operation deadline",
-            ));
-        }
-        std::thread::sleep(poll.min(deadline.remaining()));
-    }
-}
