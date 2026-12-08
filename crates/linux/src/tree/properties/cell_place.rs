@@ -4,33 +4,34 @@
 //! the text of the other cells in its row, tell the cells apart and tie the
 //! ref to its row: a row that moved no longer matches.
 
+use super::absence::Liveness;
+use super::node_read::{
+    ACCESSIBLE_ID, CHILD_COUNT, NAME, call, count_value, deserialize, field, get_one,
+    is_null_object, property, string_value,
+};
+use crate::tree::element::child_list::child_address_of;
+use crate::tree::element::child_view::ChildSlots;
+use crate::tree::interfaces::TABLE_INTERFACE;
+use crate::tree::{AtspiElement, Field};
 use agent_desktop_core::AdapterError;
 use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
-
-use super::liveness::Liveness;
-use super::node_read::{
-    CHILD_COUNT, NAME, NULL_PATH, call, count_value, deserialize, field, get_one, string_value,
-};
-use crate::system::PROPERTIES_INTERFACE;
-use crate::tree::{AtspiElement, Field};
+use zbus::zvariant::{OwnedValue, Structure, Value};
 
 const TABLE_CELL_INTERFACE: &str = "org.a11y.atspi.TableCell";
-const TABLE_INTERFACE: &str = "org.a11y.atspi.Table";
 
 /// The zero-based row and column of a cell that spans one row and one column,
-/// and the first text found in the other cells of its row.
+/// the first text found in the other cells of its row, and the accessible id
+/// of its table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CellPlace {
     pub(crate) row: u32,
     pub(crate) column: u32,
     pub(crate) row_text: String,
+    pub(crate) table_id: String,
 }
 
 pub(in crate::tree) fn is_table_cell(interfaces: &Field<Vec<String>>) -> bool {
-    interfaces
-        .present()
-        .is_some_and(|list| list.iter().any(|entry| entry == TABLE_CELL_INTERFACE))
+    interfaces.lists(TABLE_CELL_INTERFACE)
 }
 
 /// The cell's index on one axis, when the platform reports a single-step span.
@@ -53,11 +54,11 @@ pub(crate) fn first_row_text<'a>(
         .map(str::to_owned)
 }
 
-fn address_of(value: OwnedValue) -> Option<(String, String)> {
+pub(crate) fn address_of(value: OwnedValue) -> Option<(String, String)> {
     let structure = Structure::try_from(value).ok()?;
     match structure.fields() {
         [Value::Str(bus), Value::ObjectPath(path)]
-            if !bus.is_empty() && path.as_str() != NULL_PATH =>
+            if !is_null_object(bus.as_str(), path.as_str()) =>
         {
             Some((bus.to_string(), path.to_string()))
         }
@@ -89,20 +90,12 @@ async fn read_table(
     cell: &AtspiElement,
     liveness: Liveness,
 ) -> Result<Option<AtspiElement>, AdapterError> {
-    let reply = call(
-        connection,
-        cell,
-        PROPERTIES_INTERFACE,
-        "Get",
-        &(TABLE_CELL_INTERFACE, "Table"),
+    Ok(
+        read_property::<OwnedValue>(connection, cell, TABLE_CELL_INTERFACE, "Table", liveness)
+            .await?
+            .and_then(address_of)
+            .map(|(bus, path)| AtspiElement::new(bus, path, cell.pid())),
     )
-    .await;
-    let read = field(deserialize::<OwnedValue>(reply), liveness)?;
-    Ok(read
-        .present()
-        .and_then(|value| value.try_clone().ok())
-        .and_then(address_of)
-        .map(|(bus, path)| AtspiElement::new(bus, path, cell.pid())))
 }
 
 async fn read_column_count(
@@ -110,19 +103,11 @@ async fn read_column_count(
     table: &AtspiElement,
     liveness: Liveness,
 ) -> Result<i32, AdapterError> {
-    let reply = call(
-        connection,
-        table,
-        PROPERTIES_INTERFACE,
-        "Get",
-        &(TABLE_INTERFACE, "NColumns"),
+    Ok(
+        read_property::<i32>(connection, table, TABLE_INTERFACE, "NColumns", liveness)
+            .await?
+            .unwrap_or(0),
     )
-    .await;
-    let read = field(deserialize::<OwnedValue>(reply), liveness)?;
-    Ok(read
-        .present()
-        .and_then(|value| i32::try_from(value.try_clone().ok()?).ok())
-        .unwrap_or(0))
 }
 
 async fn read_address(
@@ -134,11 +119,8 @@ async fn read_address(
     liveness: Liveness,
 ) -> Result<Option<AtspiElement>, AdapterError> {
     let reply = call(connection, element, interface, method, body).await;
-    let read = field(deserialize::<(String, OwnedObjectPath)>(reply), liveness)?;
-    Ok(read
-        .present()
-        .filter(|(bus, path)| !bus.is_empty() && path.as_str() != NULL_PATH)
-        .map(|(bus, path)| AtspiElement::new(bus, path.to_string(), element.pid())))
+    Ok(child_address_of(reply, liveness)?
+        .map(|(bus, path)| AtspiElement::new(bus, path, element.pid())))
 }
 
 async fn name_text(
@@ -228,6 +210,11 @@ pub(in crate::tree) async fn read_cell_place(
     let Some(table) = read_table(connection, cell, liveness).await? else {
         return Ok(None);
     };
+    let table_id = get_one(connection, &table, ACCESSIBLE_ID, string_value, liveness)
+        .await?
+        .non_blank()
+        .map(|id| id.trim().to_owned())
+        .unwrap_or_default();
     let Ok(table_row) = i32::try_from(row) else {
         return Ok(None);
     };
@@ -236,6 +223,7 @@ pub(in crate::tree) async fn read_cell_place(
             row,
             column,
             row_text,
+            table_id,
         }));
     }
     let columns = read_column_count(connection, &table, liveness).await?;
@@ -267,10 +255,87 @@ pub(in crate::tree) async fn read_cell_place(
             row,
             column,
             row_text,
+            table_id,
         }),
     )
 }
 
+/// What a node read learned about the grid it presents. `size` is the row and
+/// column count of a node the platform reports as a table; `slots` describes
+/// a child list that is only part of the node's children. A read that failed
+/// leaves its fact unknown, never invented.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GridRead {
+    pub(crate) slots: Option<ChildSlots>,
+    pub(crate) size: Option<(u32, u32)>,
+    pub(crate) cell: Option<CellPlace>,
+}
+
+fn advertises(interfaces: &Field<Vec<String>>, name: &str) -> bool {
+    interfaces.lists(name)
+}
+
+async fn read_property<T>(
+    connection: &Connection,
+    element: &AtspiElement,
+    interface: &str,
+    name: &str,
+    liveness: Liveness,
+) -> Result<Option<T>, AdapterError>
+where
+    T: TryFrom<OwnedValue>,
+{
+    Ok(field(
+        property(connection, element, interface, name).await,
+        liveness,
+    )?
+    .present()
+    .and_then(|value| T::try_from(value.try_clone().ok()?).ok()))
+}
+
+fn unsigned(value: i32) -> Option<u32> {
+    u32::try_from(value).ok()
+}
+
+async fn read_size(
+    connection: &Connection,
+    element: &AtspiElement,
+    liveness: Liveness,
+) -> Result<Option<(u32, u32)>, AdapterError> {
+    let rows: Option<i32> =
+        read_property(connection, element, TABLE_INTERFACE, "NRows", liveness).await?;
+    let columns: Option<i32> =
+        read_property(connection, element, TABLE_INTERFACE, "NColumns", liveness).await?;
+    Ok(rows.and_then(unsigned).zip(columns.and_then(unsigned)))
+}
+
+/// The table size of one node, read only when the node advertises the `Table`
+/// interface, and the place of one unnamed cell, read only when the node
+/// advertises `TableCell` and has no name, so any other node costs no call.
+pub(in crate::tree) async fn read_grid_facts(
+    connection: &Connection,
+    element: &AtspiElement,
+    interfaces: &Field<Vec<String>>,
+    unnamed: bool,
+    liveness: Liveness,
+) -> Result<GridRead, AdapterError> {
+    let size = if advertises(interfaces, TABLE_INTERFACE) {
+        read_size(connection, element, liveness).await?
+    } else {
+        None
+    };
+    let cell = if unnamed && is_table_cell(interfaces) {
+        read_cell_place(connection, element, liveness).await?
+    } else {
+        None
+    };
+    Ok(GridRead {
+        slots: None,
+        size,
+        cell,
+    })
+}
+
 #[cfg(test)]
 #[path = "cell_place_tests.rs"]
-mod tests;
+mod cell_place_tests;

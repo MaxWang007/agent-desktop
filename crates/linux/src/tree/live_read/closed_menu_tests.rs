@@ -1,53 +1,15 @@
-use agent_desktop_core::{AdapterError, Deadline, LiveElement};
+use agent_desktop_core::LiveElement;
 
-use super::reach_closed_menu_item;
-use crate::system::process::toolkit_id::ToolkitId;
+use super::{closed_qt_item, entry_showing, mark_reachable, reachable_while_closed};
 use crate::tree::element::ancestry;
-use crate::tree::live_read::NodeReader;
 use crate::tree::live_read::live_project::live_element;
-use crate::tree::observe::node_evidence::{NodeEvidence, evidence_for};
+use crate::tree::observe::node_evidence::evidence_for;
 use crate::tree::placement::Placement;
-use crate::tree::properties::liveness::Liveness;
+use crate::tree::properties::toolkit_id::ToolkitId;
 use crate::tree::test_support::helpers::{read_of, words};
 use crate::tree::vocabulary::role_numbers::{MENU_BAR, MENU_ITEM, POPUP_MENU};
-use crate::tree::vocabulary::state_bits::{SHOWING, VISIBLE};
+use crate::tree::vocabulary::states::{SHOWING, VISIBLE};
 use crate::tree::{AtspiElement, Field, ObservedRead};
-
-struct EntryReader {
-    entry_showing: bool,
-}
-
-impl NodeReader for EntryReader {
-    fn read(&mut self, element: &AtspiElement) -> Result<NodeEvidence, AdapterError> {
-        crate::tree::observe::node_evidence::require_ancestry(element)?;
-        let bits: &[u32] = if self.entry_showing {
-            &[SHOWING, VISIBLE]
-        } else {
-            &[]
-        };
-        let mut read = read_of(MENU_ITEM, "Settings", &["ShowMenu"]);
-        read.node.element = element.clone();
-        read.node.traits.states = Field::Present(words(bits));
-        let evidence = evidence_for(&read, element, "");
-        Ok(NodeEvidence {
-            read,
-            evidence,
-            liveness: Liveness::Alive,
-        })
-    }
-
-    fn stopped_app(&mut self, _pid: u32) -> Option<String> {
-        None
-    }
-
-    fn placement(&mut self, _element: &AtspiElement, _deadline: Deadline) -> Placement {
-        Placement::default()
-    }
-
-    fn global_position(&mut self, _element: &AtspiElement, _deadline: Deadline) -> bool {
-        false
-    }
-}
 
 fn closed_item() -> AtspiElement {
     let mut bar = AtspiElement::new(":1.1", "/bar", 1);
@@ -67,17 +29,29 @@ fn item_read(bits: &[u32]) -> ObservedRead {
     read
 }
 
-fn project(entry_showing: bool, item_bits: &[u32], toolkit: &str) -> LiveElement {
+fn entry_read(showing: bool) -> ObservedRead {
+    let bits: &[u32] = if showing { &[SHOWING, VISIBLE] } else { &[] };
+    let mut read = read_of(MENU_ITEM, "Settings", &["ShowMenu"]);
+    read.node.traits.states = Field::Present(words(bits));
+    read
+}
+
+fn toolkit(name: &str) -> ToolkitId {
+    ToolkitId {
+        name: Some(name.to_owned()),
+        version: Some("5.15.13".to_owned()),
+    }
+}
+
+fn project(entry_showing: bool, item_bits: &[u32], toolkit_name: &str) -> LiveElement {
     let element = closed_item();
     let read = item_read(item_bits);
     let evidence = evidence_for(&read, &element, "");
     let mut live = live_element(&read, &evidence, &Placement::default(), true).unwrap();
-    let toolkit = ToolkitId {
-        name: Some(toolkit.to_owned()),
-        version: Some("5.15.13".to_owned()),
-    };
-    let mut reader = EntryReader { entry_showing };
-    reach_closed_menu_item(&mut reader, &element, &read, &toolkit, &mut live);
+    let entry = entry_read(entry_showing);
+    if reachable_while_closed(&read, &toolkit(toolkit_name), Some(&entry)) {
+        mark_reachable(&mut live);
+    }
     live
 }
 
@@ -99,4 +73,14 @@ fn only_a_closed_qt_item_under_a_showing_menu_bar_entry_reads_reachable() {
     }
     let closed = project(true, &[], "Qt");
     assert!(closed.state.states.iter().any(|token| token == "hidden"));
+}
+
+#[test]
+fn an_entry_that_was_not_read_proves_nothing_and_the_two_halves_are_each_needed() {
+    let read = item_read(&[]);
+    assert!(closed_qt_item(&read, &toolkit("Qt")));
+    assert!(!closed_qt_item(&read, &toolkit("GTK")));
+    assert!(!reachable_while_closed(&read, &toolkit("Qt"), None));
+    assert!(entry_showing(&entry_read(true)));
+    assert!(!entry_showing(&entry_read(false)));
 }

@@ -53,7 +53,7 @@ fn moved_to(x: i32, y: i32) -> Option<FramePlace> {
     Some(FramePlace {
         origin: (x, y),
         drawn: None,
-        scale: 1,
+        scale: Quarter::UNIT,
     })
 }
 
@@ -66,7 +66,7 @@ fn drawn_at(x: i32, y: i32, width: i32, height: i32) -> Option<FramePlace> {
             width,
             height,
         }),
-        scale: 1,
+        scale: Quarter::UNIT,
     })
 }
 
@@ -371,7 +371,7 @@ fn a_scaled_frame_places_a_logical_window_rectangle_at_its_physical_pixels() {
         let place = Some(FramePlace {
             origin: (120, 64),
             drawn: None,
-            scale,
+            scale: Quarter::new(scale * 4).expect("a step"),
         });
         let mut read = read_of(1, "button", &[]);
         read.node.extents = Field::Present(screen);

@@ -3,7 +3,7 @@ use agent_desktop_core::refs::resolve_errors::{element_token_required, element_t
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode, LocatorEvidence, RefEntry};
 
 use super::AtspiElement;
-use super::element::element_token::decode;
+use super::element::ancestry::decode;
 use super::resolve::resolve_errors::{
     descendant_owner_gone, is_incomplete, settle_gone, stopped_aware,
 };
@@ -33,6 +33,13 @@ pub(crate) trait Source {
     ) -> Result<Level<AtspiElement>, AdapterError>;
     /// The evidence of one node, read as the snapshot walk reads it.
     fn evidence(&mut self, element: &AtspiElement) -> Result<LocatorEvidence, AdapterError>;
+    /// Whether one `Accessible.GetRole` on the element fails in the
+    /// object-gone family. An answer, a timeout or any other failure is
+    /// `false`: only a gone-family error corroborates a death.
+    fn role_shows_gone(&mut self, element: &AtspiElement) -> bool;
+    /// Whether the element reads as a destroyed object its bridge still
+    /// keeps: an empty name and an empty state set. A failed read is `false`.
+    fn reads_as_destroyed(&mut self, element: &AtspiElement) -> bool;
     /// The listed name of the application when `/proc` shows it stopped.
     fn stopped_app(&mut self, pid: u32) -> Option<String>;
 }
@@ -101,7 +108,7 @@ pub(super) fn settle_outcome<S: Source>(
 pub(super) mod landing;
 pub(super) mod path_descent;
 pub(super) mod resolve_anchor;
-pub(super) mod resolve_errors;
+pub(crate) mod resolve_errors;
 #[cfg(test)]
 pub(super) mod resolve_fake;
 pub(super) mod resolve_gate;

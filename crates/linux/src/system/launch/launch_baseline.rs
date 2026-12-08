@@ -1,5 +1,7 @@
+use crate::system::display::session_capabilities::SessionCapabilities;
 use std::collections::HashSet;
 
+use crate::system::process::process_instance::same_run;
 use agent_desktop_core::{AdapterError, Deadline, ProcessIdentity};
 
 use super::Running;
@@ -10,7 +12,7 @@ use crate::system::process::executable_identity::ExecutableIdentity;
 use crate::system::registry::registry_app::RegistryApp;
 use crate::system::registry::registry_frames::RootRead;
 use crate::system::registry::{Registry, read_registry_for};
-use crate::system::signal::signal_inventory::{Pass, run_pass, skipped_selected};
+use crate::system::signal::signal_inventory::{Pass, run_pass_with, skipped_selected};
 
 /// A same-executable application that was running before the spawn: its
 /// process, the window ids it had, and the desktop names it answers to.
@@ -55,7 +57,7 @@ pub(super) fn prepare(
 }
 
 fn owns(owner: &Running, app: &RegistryApp) -> bool {
-    app.root.pid() == owner.pid && app.facts.instance == owner.instance
+    app.root.pid() == owner.pid && same_run(&app.facts.instance, &owner.instance)
 }
 
 fn ids_of(
@@ -90,7 +92,13 @@ pub(super) fn capture(
     deadline: Deadline,
 ) -> Result<HashSet<String>, AdapterError> {
     let registry = read_registry_for(bus, Some(owner.pid), deadline)?;
-    let pass = run_pass(bus, &registry, |app| owns(owner, app), deadline)?;
+    let (pass, _, _) = run_pass_with(
+        bus,
+        &SessionCapabilities::current(),
+        &registry,
+        |app| owns(owner, app),
+        deadline,
+    )?;
     ids_of(&registry, &pass, owner)
 }
 

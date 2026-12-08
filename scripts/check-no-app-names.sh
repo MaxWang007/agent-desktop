@@ -327,7 +327,10 @@ collect_app_names() {
         'com.apple.finder' 'com.apple.Safari' 'com.apple.TextEdit' \
         'com.apple.dt.Xcode' 'com.google.Chrome' \
         'com.tinyspeck.slackmacgap' 'org.gnome.Nautilus' \
-        'org.gnome.TextEditor' 'org.gnome.gedit' 'org.kde.kate'
+        'org.gnome.TextEditor' 'org.gnome.gedit' 'org.kde.kate' \
+        'Hyprland' 'hyprland' 'Sway' 'sway' 'Niri' 'niri' 'Labwc' 'labwc' \
+        'River' 'river' 'KWin' 'kwin' 'Mutter' 'mutter' 'GNOME Shell' \
+        'Weston' 'weston' 'COSMIC' 'cosmic' 'Omarchy' 'omarchy'
 }
 
 runtime_lines() {

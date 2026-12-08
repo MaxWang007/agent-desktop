@@ -26,6 +26,7 @@ pub(super) struct RuleAdapter {
     pub(super) anchors: AtomicU32,
     pub(super) anchored: Mutex<Option<RefEntry>>,
     pub(super) dead_token: bool,
+    pub(super) surface_closed: bool,
 }
 
 impl RuleAdapter {
@@ -41,6 +42,7 @@ impl RuleAdapter {
             anchors: AtomicU32::new(0),
             anchored: Mutex::new(None),
             dead_token: false,
+            surface_closed: false,
         }
     }
 
@@ -82,9 +84,16 @@ impl ObservationOps for RuleAdapter {
     fn observe_tree(
         &self,
         root: ObservationRoot<'_>,
-        _request: &crate::locator::live_locator::ObservationRequest,
+        request: &crate::locator::live_locator::ObservationRequest,
     ) -> Result<crate::locator::live_locator::ObservedTree, AdapterError> {
         self.observations.fetch_add(1, Ordering::SeqCst);
+        if self.surface_closed && request.surface != crate::SnapshotSurface::Window {
+            return Err(AdapterError::new(
+                crate::ErrorCode::ElementNotFound,
+                "The window does not present an open menu",
+            )
+            .with_details(serde_json::json!({ "kind": "surface_absent" })));
+        }
         match (&self.landed, root) {
             (Some(landed), ObservationRoot::Element { .. }) => {
                 crate::adapter::observed_tree(&root, landed.clone())

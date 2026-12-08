@@ -1,9 +1,8 @@
-use serde_json::{Value, json};
-
 use crate::system::app::app_name::{aliases_of, app_name, desktop_id};
 use crate::system::process::process_facts::ProcessFacts;
-use crate::system::process::toolkit_id::ToolkitId;
 use crate::tree::AtspiElement;
+use crate::tree::properties::toolkit_id::ToolkitId;
+use serde_json::{Value, json};
 
 /// One application on the accessibility registry. `answered` is false when
 /// the application's own root did not reply in time; it is still an
@@ -30,14 +29,22 @@ pub(crate) fn assemble(
     toolkit: ToolkitId,
 ) -> RegistryApp {
     let mut app = RegistryApp::from_process(root, facts);
-    app.answered = root_name.is_some();
-    app.registry_name = root_name.flatten().filter(|text| !text.trim().is_empty());
-    app.toolkit = toolkit;
+    app.apply_root_answer(root_name, toolkit);
     app.aliases = aliases_of(&app.facts);
     app
 }
 
 impl RegistryApp {
+    pub(crate) fn apply_root_answer(
+        &mut self,
+        root_name: Option<Option<String>>,
+        toolkit: ToolkitId,
+    ) {
+        self.answered = root_name.is_some();
+        self.registry_name = root_name.flatten().filter(|text| !text.trim().is_empty());
+        self.toolkit = toolkit;
+    }
+
     pub(crate) fn from_process(root: AtspiElement, facts: ProcessFacts) -> Self {
         Self {
             name: app_name(&facts),
@@ -98,6 +105,12 @@ pub(crate) fn skipped(bus: &str, pid: Option<u32>, reason: &str, confirmed_gone:
         record["confirmed_gone"] = json!(true);
     }
     record
+}
+
+pub(crate) struct AppQuery<'a> {
+    pub(crate) pid: Option<u32>,
+    pub(crate) select: &'a dyn Fn(&RegistryApp) -> bool,
+    pub(crate) enrich: bool,
 }
 
 #[cfg(test)]

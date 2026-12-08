@@ -15,6 +15,7 @@ pub(crate) mod process;
 pub(crate) mod registry;
 pub(crate) mod shell;
 pub(crate) mod signal;
+pub(crate) mod target;
 pub(crate) mod test_support;
 pub(crate) mod tray;
 pub(crate) mod window;
@@ -22,7 +23,7 @@ pub(crate) mod x11;
 
 pub(crate) use app::app_name::app_name as listed_app_name;
 pub(crate) use bus::bus_deadline::within;
-pub(crate) use bus::bus_fault::{NAME_HAS_NO_OWNER, SERVICE_UNKNOWN};
+pub(crate) use bus::bus_fault::{NAME_HAS_NO_OWNER, SERVICE_UNKNOWN, is_timed_out};
 pub(crate) use bus::bus_process::{owner_process_id, process_id};
 pub(crate) use bus::{
     ACCESSIBLE_INTERFACE, PROPERTIES_INTERFACE, SharedBus, classify, is_connection_failure,

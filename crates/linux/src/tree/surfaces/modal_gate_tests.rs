@@ -41,7 +41,7 @@ mod modal_membership {
     use super::super::blocker;
     use crate::tree::test_support::helpers::{read_of, words};
     use crate::tree::vocabulary::role_numbers::{FRAME, MENU_ITEM, PANEL};
-    use crate::tree::vocabulary::state_bits::{MODAL, SHOWING};
+    use crate::tree::vocabulary::states::{MODAL, SHOWING};
     use crate::tree::{AtspiElement, Field, ObservedRead, WalkedNode};
 
     type Node = WalkedNode<ObservedRead>;

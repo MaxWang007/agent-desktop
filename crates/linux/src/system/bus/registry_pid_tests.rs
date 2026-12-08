@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{Deadline, ErrorCode, SharedBus};
-use crate::system::registry::read_registry;
+use crate::system::registry::read_registry_for;
 use zbus::connection::Builder;
 
 struct Registry;
@@ -93,7 +93,7 @@ fn peer(disconnect: bool) -> (SharedBus, zbus::Connection, Arc<AtomicUsize>) {
 fn pid_lookup_bus_loss_is_not_a_complete_empty_inventory() {
     for disconnect in [true, false] {
         let (bus, _server, calls) = peer(disconnect);
-        let result = read_registry(&bus, Deadline::after(5_000).expect("budget"));
+        let result = read_registry_for(&bus, None, Deadline::after(5_000).expect("budget"));
         assert_eq!(
             calls.load(Ordering::SeqCst),
             1,

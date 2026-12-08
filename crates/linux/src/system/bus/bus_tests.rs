@@ -1,11 +1,20 @@
 use super::*;
+use crate::tree::test_support::helpers::p2p_pair;
 use zbus::Message;
-use zbus::connection::Builder;
+
+pub(crate) fn publish(bus: &SharedBus, client: zbus::Connection) {
+    let _ = cached_connection::get(&bus.slot, Deadline::after(5_000).unwrap(), |_, _| {
+        Ok(client)
+    })
+    .unwrap();
+}
 
 pub(crate) fn connected(client: zbus::Connection) -> SharedBus {
     let bus = SharedBus::default();
-    let _connection =
-        cached_connection::get(&bus.slot, Deadline::after(5_000).unwrap(), |_| Ok(client)).unwrap();
+    let _connection = cached_connection::get(&bus.slot, Deadline::after(5_000).unwrap(), |_, _| {
+        Ok(client)
+    })
+    .unwrap();
     bus
 }
 
@@ -45,31 +54,22 @@ fn failed_event_registration_propagates_and_a_later_attempt_succeeds() {
     let bus = SharedBus::default();
     let mut servers = Vec::new();
     for attempt in 0..2 {
-        let (client, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
-        let (client, server) = zbus::block_on(async {
-            futures_lite::future::zip(
-                Builder::async_io_unix_stream(client).p2p().build(),
-                Builder::async_io_unix_stream(server)
-                    .server(zbus::Guid::generate())
-                    .expect("server guid")
-                    .p2p()
-                    .serve_at(
-                        REGISTRY_PATH,
-                        Registry {
-                            attempts: attempts.clone(),
-                        },
-                    )
-                    .expect("registry interface")
-                    .build(),
-            )
-            .await
+        let (client, server) = p2p_pair(|builder| {
+            builder
+                .serve_at(
+                    REGISTRY_PATH,
+                    Registry {
+                        attempts: attempts.clone(),
+                    },
+                )
+                .expect("registry interface")
         });
-        servers.push(server.expect("server connection"));
+        servers.push(server);
         let ready = announce_if(
             &bus,
             ClientState::Closed,
             ClientEvent::Read,
-            &client.expect("client connection"),
+            &client,
             Deadline::after(5_000).expect("registration deadline"),
         );
         if attempt == 0 {
@@ -162,7 +162,7 @@ impl Listener {
 
 #[test]
 fn a_registry_owner_change_invalidates_the_read_and_registers_the_replacement() {
-    use crate::system::context::read_view::ReadView;
+    use crate::system::context::cached_connection::ReadView;
     use std::sync::{
         Arc,
         atomic::{AtomicU32, AtomicUsize, Ordering},
@@ -170,21 +170,15 @@ fn a_registry_owner_change_invalidates_the_read_and_registers_the_replacement() 
 
     let owner = Arc::new(AtomicU32::new(1));
     let registrations = Arc::new(AtomicUsize::new(0));
-    let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
-    let (client, server) = zbus::block_on(futures_lite::future::zip(
-        Builder::async_io_unix_stream(client).p2p().build(),
-        Builder::async_io_unix_stream(server)
-            .server(zbus::Guid::generate())
-            .unwrap()
-            .p2p()
+    let (client, server) = p2p_pair(|builder| {
+        builder
             .serve_at("/org/freedesktop/DBus", Owner(owner.clone()))
             .unwrap()
             .serve_at(REGISTRY_PATH, Listener(registrations.clone()))
             .unwrap()
-            .build(),
-    ));
-    let _server = server.unwrap();
-    let bus = connected(client.unwrap());
+    });
+    let _server = server;
+    let bus = connected(client);
     let deadline = || Deadline::after(5_000).unwrap();
     let old = ReadView::begin(&bus, deadline()).unwrap();
     old.finish(deadline()).unwrap();
@@ -203,19 +197,11 @@ fn a_probe_connection_never_sends_register_event() {
     use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
 
     let registrations = Arc::new(AtomicUsize::new(0));
-    let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
-    let (client, server) = zbus::block_on(futures_lite::future::zip(
-        Builder::async_io_unix_stream(client).p2p().build(),
-        Builder::async_io_unix_stream(server)
-            .server(zbus::Guid::generate())
-            .unwrap()
-            .p2p()
+    let (client, _server) = p2p_pair(|builder| {
+        builder
             .serve_at(REGISTRY_PATH, Listener(registrations.clone()))
             .unwrap()
-            .build(),
-    ));
-    let _server = server.unwrap();
-    let client = client.unwrap();
+    });
     let bus = SharedBus::default();
     let deadline = || Deadline::after(5_000).unwrap();
     announce_if(
@@ -240,16 +226,7 @@ fn a_probe_connection_never_sends_register_event() {
 
 #[test]
 fn a_probe_reuses_the_announced_connection_and_never_opens_another() {
-    let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
-    let (client, _server) = zbus::block_on(futures_lite::future::zip(
-        Builder::async_io_unix_stream(client).p2p().build(),
-        Builder::async_io_unix_stream(server)
-            .server(zbus::Guid::generate())
-            .unwrap()
-            .p2p()
-            .build(),
-    ));
-    let client = client.unwrap();
+    let (client, _server) = p2p_pair(|builder| builder);
     let guid = client.server_guid().clone();
     let bus = connected(client);
     let probed = bus.probe(Deadline::after(5_000).unwrap()).unwrap();
@@ -270,24 +247,17 @@ fn announced_bus() -> SharedBus {
     };
 
     let registrations = Arc::new(AtomicUsize::new(0));
-    let (client, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
-    let (client, server) = zbus::block_on(futures_lite::future::zip(
-        Builder::async_io_unix_stream(client).p2p().build(),
-        Builder::async_io_unix_stream(server)
-            .server(zbus::Guid::generate())
-            .expect("server guid")
-            .p2p()
+    let (client, _server) = p2p_pair(|builder| {
+        builder
             .serve_at(REGISTRY_PATH, Listener(registrations.clone()))
             .expect("registry interface")
-            .build(),
-    ));
-    let _server = server.expect("server connection");
+    });
     let bus = SharedBus::default();
     announce_if(
         &bus,
         ClientState::Closed,
         ClientEvent::Read,
-        &client.expect("client connection"),
+        &client,
         Deadline::after(5_000).expect("registration deadline"),
     )
     .expect("a registered listener");

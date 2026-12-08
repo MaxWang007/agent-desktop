@@ -2,20 +2,19 @@ use std::collections::{HashMap, HashSet};
 
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 use futures_util::future::join;
-use futures_util::stream::{self, StreamExt};
 use zbus::Connection;
 
 use crate::system::{process_id, within};
 use crate::tree::capabilities::value_read::read_value;
 use crate::tree::element::ancestry;
-use crate::tree::element::bounded::collect_bounded;
-use crate::tree::properties::liveness::Liveness;
+use crate::tree::element::child_list::collect_bounded;
+use crate::tree::interfaces::SELECTION_INTERFACE;
+use crate::tree::properties::absence::Liveness;
+use crate::tree::properties::field::ReadPurpose;
 use crate::tree::properties::node_read::read_node_limited;
-use crate::tree::properties::read_purpose::ReadPurpose;
 use crate::tree::vocabulary::label_read::read_label_if_needed;
 use crate::tree::{AtspiElement, Expansion, ObservedRead, RawNode, WalkLimits};
 
-const SELECTION_INTERFACE: &str = "org.a11y.atspi.Selection";
 const NODES_IN_FLIGHT: usize = 32;
 const PID_LOOKUPS_IN_FLIGHT: usize = 64;
 
@@ -23,7 +22,8 @@ const PID_LOOKUPS_IN_FLIGHT: usize = 64;
 /// id 0 is never an application, so a child carrying it is recorded as
 /// unreadable instead of being read.
 pub(in crate::tree) const UNKNOWN_PID: u32 = 0;
-const UNIDENTIFIED: &str = "The owning process of the bus name could not be identified";
+pub(in crate::tree) const UNIDENTIFIED: &str =
+    "The owning process of the bus name could not be identified";
 
 pub(in crate::tree) async fn learn_pids<'a>(
     connection: &Connection,
@@ -67,11 +67,7 @@ pub(in crate::tree) fn child_elements(
     node: &RawNode,
     pids: &HashMap<String, u32>,
 ) -> Vec<AtspiElement> {
-    let selecting = node
-        .traits
-        .interfaces
-        .present()
-        .is_some_and(|names| names.iter().any(|name| name == SELECTION_INTERFACE));
+    let selecting = node.traits.interfaces.lists(SELECTION_INTERFACE);
     let ancestry = ancestry::child(&node.element, node.traits.role.present().copied())
         .with_selecting_parent(selecting);
     node.children
@@ -136,8 +132,9 @@ impl<'a> LevelReader<'a> {
         let pids = &mut self.pids;
         let purpose = self.purpose;
         within(self.deadline, async {
-            let reads: Vec<Result<ObservedRead, AdapterError>> =
-                stream::iter(level.iter().map(|element| async move {
+            let reads: Vec<Result<ObservedRead, AdapterError>> = collect_bounded(
+                NODES_IN_FLIGHT,
+                level.iter().map(|element| async move {
                     if !at_root && element.pid() == UNKNOWN_PID {
                         Err(AdapterError::new(ErrorCode::ElementNotFound, UNIDENTIFIED))
                     } else {
@@ -145,10 +142,9 @@ impl<'a> LevelReader<'a> {
                             .await
                             .map(|(read, _)| read)
                     }
-                }))
-                .buffered(NODES_IN_FLIGHT)
-                .collect()
-                .await;
+                }),
+            )
+            .await;
             let mut nodes = Vec::with_capacity(reads.len());
             for (element, read) in level.iter().zip(reads) {
                 match read {
@@ -207,19 +203,25 @@ pub(in crate::tree) async fn read_observed(
             if purpose.value() {
                 read_value(connection, &node, max_field_bytes).await
             } else {
-                Ok(crate::tree::capabilities::value_read::ValueRead {
-                    value: crate::tree::Field::Failed("field not requested".to_owned()),
-                    truncated: false,
-                })
+                Ok(crate::tree::capabilities::value_read::ValueRead::failed(
+                    "field not requested".to_owned(),
+                ))
             }
         },
     )
     .await;
+    let label = label?;
+    let content = if purpose.identity() {
+        crate::tree::vocabulary::label_read::read_content_text(connection, &node, &label).await?
+    } else {
+        None
+    };
     Ok((
         ObservedRead {
             node,
-            label: label?,
+            label,
             value: value?,
+            content,
             evidence_bounds: None,
         },
         liveness,

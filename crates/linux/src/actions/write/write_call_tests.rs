@@ -4,7 +4,7 @@ use agent_desktop_core::{Deadline, DeliveryDisposition, ErrorCode, NativeHandle}
 use zbus::zvariant::DynamicType;
 
 use super::*;
-use crate::actions::context::Target;
+use crate::actions::call::Target;
 use crate::system::SharedBus;
 use crate::tree::AtspiElement;
 
@@ -71,6 +71,7 @@ fn a_deadline_spent_before_the_message_leaves_is_not_delivered() {
     std::thread::sleep(Duration::from_millis(10));
     let target = Target {
         bus: &bus,
+        caps: crate::actions::call::test_caps(),
         handle: &handle,
         element: &element,
         deadline,

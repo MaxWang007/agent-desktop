@@ -62,7 +62,7 @@ fn a_recorded_popover_reference_resolves_to_the_popover_window_it_named() {
     let mut adapter = MenuAdapter::windowless();
     adapter.surface_window = Some(popover_owner_surface_window());
 
-    let window = crate::refs::resolve_saved_ref::recorded_window(
+    let window = crate::refs::resolve_saved_ref::recorded_window::recorded_window(
         &adapter,
         &popover_entry("w-77"),
         Deadline::standard().unwrap(),
@@ -79,7 +79,7 @@ fn a_recorded_popover_reference_to_a_closed_popover_is_stale() {
     let mut adapter = MenuAdapter::windowless();
     adapter.surface_window = Some(popover_owner_surface_window());
 
-    let error = crate::refs::resolve_saved_ref::recorded_window(
+    let error = crate::refs::resolve_saved_ref::recorded_window::recorded_window(
         &adapter,
         &popover_entry("w-99"),
         Deadline::standard().unwrap(),

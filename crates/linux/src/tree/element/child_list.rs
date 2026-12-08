@@ -1,13 +1,15 @@
-use agent_desktop_core::{AdapterError, ErrorCode};
-use zbus::Connection;
-use zbus::zvariant::OwnedObjectPath;
-
 use crate::system::ACCESSIBLE_INTERFACE;
-use crate::tree::properties::liveness::Liveness;
+use crate::tree::properties::absence::Liveness;
 use crate::tree::properties::node_read::{
-    CHILD_COUNT, NULL_PATH, call, count_value, deserialize, field, get_one, read_children,
+    CHILD_COUNT, Reply, call, count_value, deserialize, field, get_one, is_null_object,
+    read_children,
 };
 use crate::tree::{AtspiElement, ChildAddress, Field};
+use agent_desktop_core::{AdapterError, ErrorCode};
+use futures_util::stream::{self, StreamExt};
+use std::future::Future;
+use zbus::Connection;
+use zbus::zvariant::OwnedObjectPath;
 
 /// The most children one object may be asked to list in one `GetChildren`
 /// call. An object that reports more than this many children is never
@@ -97,14 +99,33 @@ pub(crate) async fn child_at_index(
         &(index,),
     )
     .await;
-    let read = field(
-        deserialize::<(String, OwnedObjectPath)>(reply),
-        Liveness::Alive,
-    )?;
+    child_address_of(reply, Liveness::Alive)
+}
+
+/// The one decoder of a reply that names a single object. A null object, an
+/// empty bus name and a failed read are all no object.
+pub(crate) fn child_address_of(
+    reply: Reply,
+    liveness: Liveness,
+) -> Result<Option<ChildAddress>, AdapterError> {
+    let read = field(deserialize::<(String, OwnedObjectPath)>(reply), liveness)?;
     Ok(match read {
-        Field::Present((bus, path)) if !bus.is_empty() && path.as_str() != NULL_PATH => {
+        Field::Present((bus, path)) if !is_null_object(&bus, path.as_str()) => {
             Some((bus, path.to_string()))
         }
         Field::Present(_) | Field::Absent | Field::Failed(_) => None,
     })
 }
+
+/// Runs `futures` with at most `limit` in flight and returns their outputs in
+/// input order.
+pub(in crate::tree) async fn collect_bounded<F: Future>(
+    limit: usize,
+    futures: impl IntoIterator<Item = F>,
+) -> Vec<F::Output> {
+    stream::iter(futures).buffered(limit).collect().await
+}
+
+#[cfg(test)]
+#[path = "bounded_tests.rs"]
+mod bounded_tests;

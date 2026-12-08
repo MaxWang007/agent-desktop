@@ -7,15 +7,15 @@ use agent_desktop_core::{
     ObservedTree, ProcessId, Rect, RefEntry, WindowFilter, WindowInfo, WindowState,
 };
 
-use crate::actions::physical_target::tests::fake::FakeWorld;
-use crate::input::physical::target_pointer::{ClickSpec, click_steps};
-use crate::system::x11::window::window_x11_state::WindowX11State;
+use crate::input::physical::physical_aim::validate;
+use crate::input::physical::target_pointer::{aim_from, click_step};
+use crate::system::x11::protocol::WindowX11State;
 use crate::tree::element::ancestry::Ancestry;
 use crate::tree::live_read::live_project::{live_element, pointer_rect};
 use crate::tree::observe::node_evidence::evidence_for;
 use crate::tree::placement::Placement;
 use crate::tree::test_support::helpers::{read_of, ref_entry, words};
-use crate::tree::vocabulary::state_bits::{ENABLED, SHOWING, VISIBLE};
+use crate::tree::vocabulary::states::{ENABLED, SHOWING, VISIBLE};
 use crate::tree::{AtspiElement, Extents, Field, ObservedRead};
 
 fn fixture_window() -> WindowInfo {
@@ -68,8 +68,12 @@ impl Sidebar {
                 client_id: 7,
                 shadow: (0, 0, 0, 0),
                 hidden: false,
-                scale: 1,
             }),
+            transform: Some(crate::tree::placement::transform::Transform::at_for_test(
+                4,
+                (100, 100),
+                crate::tree::placement::transform::Space::Window,
+            )),
             ..Placement::default()
         };
         Self {
@@ -149,24 +153,18 @@ impl ActionOps for Sidebar {
         &self,
         _: &NativeHandle,
         request: ActionRequest,
-        lease: &InteractionLease,
+        _: &InteractionLease,
     ) -> Result<ActionResult, AdapterError> {
         let scene = self.scene.lock().unwrap();
-        let mut world = FakeWorld::x11().with_bounds(pointer_rect(&scene.0, &scene.1));
-        world.clip = Some(scene.1.clone());
-        let steps = click_steps(
-            &world,
-            &scene.0.node.element,
-            ClickSpec::left(1, request.verified_point().cloned()),
-            request.policy,
-            lease.deadline(),
+        let verified = request.verified_point().cloned();
+        let at = aim_from(verified.as_ref(), pointer_rect(&scene.0, &scene.1))?;
+        validate(
+            &at,
+            &scene.1,
+            scene.0.node.element.scroll_container().is_some(),
         )?;
-        assert!(
-            world
-                .entries()
-                .contains(&"plan_click 120,170 Left 1".to_owned())
-        );
-        assert_eq!(world.count("sent"), 1);
+        let steps = vec![click_step()];
+        assert_eq!((at.x, at.y), (120.0, 170.0));
         self.events.lock().unwrap().push("click".into());
         Ok(ActionResult::from_execution(&Action::Click, steps))
     }

@@ -164,7 +164,7 @@ fn env_shebang_spec(rest: &str) -> Option<(PathBuf, Vec<OsString>)> {
     } else {
         (first, Vec::new())
     };
-    let path = crate::system::launch::launch_search::Search::from_env().path_dirs;
+    let path = crate::system::launch::launch_target::Search::from_env().path_dirs;
     let interpreter = crate::system::launch::launch_target::find_on_path(named, &path)?
         .canonicalize()
         .ok()?;

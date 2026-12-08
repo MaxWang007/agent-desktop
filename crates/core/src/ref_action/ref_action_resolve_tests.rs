@@ -11,6 +11,9 @@ use crate::{
 };
 
 struct RecycledRowAdapter {
+    dead_token: bool,
+    token_dies_on_scroll: bool,
+    scrolled: AtomicBool,
     row_recycled: AtomicBool,
     dispatches: AtomicU32,
 }
@@ -46,15 +49,28 @@ impl RecycledRowAdapter {
     }
 }
 
+impl RecycledRowAdapter {
+    fn token_is_dead(&self) -> bool {
+        self.dead_token && (!self.token_dies_on_scroll || self.scrolled.load(Ordering::SeqCst))
+    }
+}
+
 impl ObservationOps for RecycledRowAdapter {
     crate::adapter::saved_ref_scope!(@inventory);
     crate::adapter::saved_ref_anchor!();
 
     fn resolve_element_strict(
         &self,
-        _entry: &RefEntry,
+        entry: &RefEntry,
         _deadline: crate::Deadline,
     ) -> Result<NativeHandle, AdapterError> {
+        if self.token_is_dead() && crate::refs::ref_identity::element_token(entry).is_some() {
+            return Err(crate::refs::resolve_errors::element_token_stale(
+                entry,
+                "dead",
+                Some(1),
+            ));
+        }
         Ok(NativeHandle::null())
     }
 
@@ -80,14 +96,25 @@ impl ObservationOps for RecycledRowAdapter {
         _deadline: crate::Deadline,
     ) -> Result<LiveElement, AdapterError> {
         Ok(LiveElement {
-            identity: crate::adapter::live_identity("Delete"),
+            identity: {
+                let mut identity = crate::adapter::live_identity("Delete");
+                if self.dead_token {
+                    let token = if self.token_is_dead() {
+                        REPLACEMENT_TOKEN
+                    } else {
+                        TOKEN
+                    };
+                    identity.identifiers = identity.identifiers.with_element_token(token);
+                }
+                identity
+            },
             state: crate::tree::element_state::ElementState {
                 role: "button".into(),
                 states: Vec::new(),
                 value: None,
                 enabled: Some(true),
                 hidden: Some(false),
-                offscreen: Some(false),
+                offscreen: Some(self.token_dies_on_scroll && !self.scrolled.load(Ordering::SeqCst)),
             },
             states_complete: true,
             bounds: Some(Rect {
@@ -132,6 +159,16 @@ impl ObservationOps for RecycledRowAdapter {
 }
 
 impl ActionOps for RecycledRowAdapter {
+    fn scroll_into_view(
+        &self,
+        _handle: &NativeHandle,
+        _policy: crate::InteractionPolicy,
+        _lease: &InteractionLease,
+    ) -> Result<(), AdapterError> {
+        self.scrolled.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
     fn execute_action(
         &self,
         _handle: &NativeHandle,
@@ -174,6 +211,9 @@ fn scoped_delete_entry() -> RefEntry {
 #[test]
 fn queued_scoped_ref_revalidates_ancestors_under_lease_and_refuses_recycled_row() {
     let adapter = RecycledRowAdapter {
+        dead_token: false,
+        token_dies_on_scroll: false,
+        scrolled: AtomicBool::new(false),
         row_recycled: AtomicBool::new(false),
         dispatches: AtomicU32::new(0),
     };
@@ -186,4 +226,84 @@ fn queued_scoped_ref_revalidates_ancestors_under_lease_and_refuses_recycled_row(
     assert_eq!(error.code, ErrorCode::StaleRef, "{error:?}");
     assert_eq!(error.disposition, DeliverySemantics::not_delivered());
     assert_eq!(adapter.dispatches.load(Ordering::SeqCst), 0);
+}
+
+const TOKEN: &str = "token:original";
+const REPLACEMENT_TOKEN: &str = "token:replacement";
+
+fn delete_entry_with_token() -> RefEntry {
+    let mut entry = scoped_delete_entry();
+    entry.scope.chain = ScopeChain::default();
+    entry.identity.retained_object = Some(crate::refs::ref_identity::tagged_element_token(TOKEN));
+    entry
+}
+
+#[test]
+fn a_click_that_landed_through_the_capture_proof_after_a_dead_token_says_so() {
+    let adapter = RecycledRowAdapter {
+        dead_token: true,
+        token_dies_on_scroll: false,
+        scrolled: AtomicBool::new(false),
+        row_recycled: AtomicBool::new(false),
+        dispatches: AtomicU32::new(0),
+    };
+    let request = ActionRequest::headless(Action::Click);
+    let result = execute_entry_with_context(
+        &adapter,
+        &delete_entry_with_token(),
+        request,
+        &CommandContext::default(),
+    )
+    .expect("the unique ref re-identifies by its capture proof");
+
+    assert_eq!(adapter.dispatches.load(Ordering::SeqCst), 1);
+    let landing = &result.details.expect("details")["ref_resolution"];
+    assert_eq!(landing["landed_on"], "replacement");
+}
+
+#[test]
+fn a_polling_click_that_landed_through_the_capture_proof_after_a_dead_token_says_so() {
+    let adapter = RecycledRowAdapter {
+        dead_token: true,
+        token_dies_on_scroll: false,
+        scrolled: AtomicBool::new(false),
+        row_recycled: AtomicBool::new(false),
+        dispatches: AtomicU32::new(0),
+    };
+    let request = ActionRequest::headless(Action::Click).with_timeout_ms(Some(2_000));
+    let result = execute_entry_with_context(
+        &adapter,
+        &delete_entry_with_token(),
+        request,
+        &CommandContext::default(),
+    )
+    .expect("the unique ref re-identifies by its capture proof");
+
+    assert_eq!(adapter.dispatches.load(Ordering::SeqCst), 1);
+    let landing = &result.details.expect("details")["ref_resolution"];
+    assert_eq!(landing["landed_on"], "replacement");
+}
+
+#[test]
+fn a_replacement_found_after_scroll_recovery_is_judged_by_the_capture_proof() {
+    let adapter = RecycledRowAdapter {
+        dead_token: true,
+        token_dies_on_scroll: true,
+        scrolled: AtomicBool::new(false),
+        row_recycled: AtomicBool::new(false),
+        dispatches: AtomicU32::new(0),
+    };
+    let request = ActionRequest::headless(Action::Click);
+    let result = execute_entry_with_context(
+        &adapter,
+        &delete_entry_with_token(),
+        request,
+        &CommandContext::default(),
+    )
+    .expect("the replacement found after the scroll is judged by the capture proof");
+
+    assert!(adapter.scrolled.load(Ordering::SeqCst));
+    assert_eq!(adapter.dispatches.load(Ordering::SeqCst), 1);
+    let landing = &result.details.expect("details")["ref_resolution"];
+    assert_eq!(landing["landed_on"], "replacement");
 }

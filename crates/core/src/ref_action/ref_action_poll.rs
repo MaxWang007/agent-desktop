@@ -10,6 +10,7 @@ use crate::{
     ref_action::ref_action_wait_evidence::{failed_check, should_scroll_after_preflight},
     ref_action::ref_action_wait_support::{trace_resolve_error, trace_resolve_ok},
     ref_action::{ResolvedRefAction, into_adapter_error, preflight_resolved},
+    refs::ref_landing::RefLanding,
     refs::ref_resolve_deadline::attempt_within_deadline,
     refs::resolve_attempt_outcome::ResolveAttemptOutcome,
     wait::deadline::{POLL_INTERVAL, STABILITY_POLL_INTERVAL},
@@ -42,14 +43,16 @@ pub(crate) fn execute_poll_loop(
     loop {
         state.resolve_attempts = state.resolve_attempts.saturating_add(1);
         let counted = std::cell::Cell::new(false);
+        let landing = std::cell::Cell::new(RefLanding::Original);
         match attempt_within_deadline(deadline, |slice| {
             crate::refs::resolve_saved_ref::saved_ref_landing::land_saved_ref_counted(
                 context.adapter,
                 context.entry,
                 slice,
             )
-            .map(|(handle, was_counted)| {
+            .map(|(handle, was_counted, how)| {
                 counted.set(was_counted);
+                landing.set(how);
                 handle
             })
         }) {
@@ -67,8 +70,14 @@ pub(crate) fn execute_poll_loop(
                 trace_resolve_ok(context.context, context.ref_id);
                 state.note_resolved();
                 ensure_before_deadline(deadline, &state)?;
+                let proof_entry = (landing.get() == RefLanding::Replacement)
+                    .then(|| crate::ref_action::capture_proof_entry(context.entry));
+                let judged = RefActionWaitContext {
+                    entry: proof_entry.as_ref().unwrap_or(context.entry),
+                    ..context
+                };
                 let target =
-                    ResolvedRefAction::new(RefActionContext::new(context, deadline), &handle);
+                    ResolvedRefAction::new(RefActionContext::new(judged, deadline), &handle);
                 state.preflight_attempts = state.preflight_attempts.saturating_add(1);
                 if let Err(error) = preflight_resolved(&target, request, state.stability()) {
                     let error = into_adapter_error(error);

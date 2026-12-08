@@ -1,7 +1,7 @@
 use super::{Node, find, is_cut_short, is_incomplete};
 use crate::tree::test_support::helpers::{read_of, words};
 use crate::tree::vocabulary::role_numbers::{ALERT, DIALOG, FRAME, NOTIFICATION, PANEL};
-use crate::tree::vocabulary::state_bits::SHOWING;
+use crate::tree::vocabulary::states::SHOWING;
 use crate::tree::{AtspiElement, Field, WalkedNode};
 
 fn node(role: u32, name: &str, showing: bool, path: &str, children: Vec<Node>) -> Node {

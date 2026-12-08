@@ -3,11 +3,11 @@ use crate::actions::write::mutation::Corroboration;
 use crate::system::NAME_HAS_NO_OWNER;
 use crate::tree::capabilities::value_read::ValueRead;
 use crate::tree::observe::node_evidence::{NodeEvidence, evidence_for};
+use crate::tree::properties::absence::Liveness;
 use crate::tree::properties::absence::{UNKNOWN_INTERFACE, UNKNOWN_OBJECT};
-use crate::tree::properties::liveness::Liveness;
 use crate::tree::test_support::helpers::{client_timeout, method_error, read_of, words};
 use crate::tree::vocabulary::role_numbers::{PASSWORD_TEXT, PUSH_BUTTON, TOGGLE_BUTTON};
-use crate::tree::vocabulary::state_bits::{CHECKED, EXPANDED, FOCUSED, PRESSED, SELECTED, SHOWING};
+use crate::tree::vocabulary::states::{CHECKED, EXPANDED, FOCUSED, PRESSED, SELECTED, SHOWING};
 use crate::tree::{Field, ObservedRead};
 
 fn view_of(read: ObservedRead) -> NodeView {

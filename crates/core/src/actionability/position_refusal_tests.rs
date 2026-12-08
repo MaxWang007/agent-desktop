@@ -46,6 +46,27 @@ fn on_screen_without_bounds(bounds: Option<Rect>) -> ActionabilityEvidence {
     }
 }
 
+fn pointer_only(bounds: Option<Rect>) -> ActionabilityEvidence {
+    let mut evidence = on_screen_without_bounds(bounds);
+    evidence.available_actions.clear();
+    evidence
+}
+
+fn judge_pointer_only(
+    adapter: &Positionless,
+    request: &ActionRequest,
+    bounds: Option<Rect>,
+) -> Result<ActionabilityReport, AdapterError> {
+    let handle = NativeHandle::null();
+    check_with_stability(
+        StabilityExpectation::permissive(bounds.and_then(|bounds| bounds.bounds_hash())),
+        &pointer_only(bounds),
+        request,
+        Some((&handle, adapter)),
+        crate::Deadline::standard().unwrap(),
+    )
+}
+
 fn judge(
     adapter: &Positionless,
     request: &ActionRequest,
@@ -71,7 +92,7 @@ fn adapter(refuses: bool) -> Positionless {
 #[test]
 fn a_pointer_request_with_no_position_is_refused_with_the_adapters_proof() {
     let positionless = adapter(true);
-    let error = judge(&positionless, &ActionRequest::headed(Action::Click), None)
+    let error = judge_pointer_only(&positionless, &ActionRequest::headed(Action::Click), None)
         .expect_err("the position cannot be known");
     assert_eq!(error.code, ErrorCode::AmbiguousTarget);
     assert_eq!(error.disposition, DeliverySemantics::not_delivered());
@@ -80,7 +101,7 @@ fn a_pointer_request_with_no_position_is_refused_with_the_adapters_proof() {
 #[test]
 fn without_a_proof_the_missing_position_stays_a_wait() {
     let positionless = adapter(false);
-    let error = judge(&positionless, &ActionRequest::headed(Action::Click), None)
+    let error = judge_pointer_only(&positionless, &ActionRequest::headed(Action::Click), None)
         .expect_err("a click with no position is not actionable yet");
     assert_eq!(error.code, ErrorCode::ActionFailed);
     assert!(error.message.contains("visible (bounds unavailable)"));

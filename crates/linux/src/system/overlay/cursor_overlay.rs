@@ -10,7 +10,10 @@ use x11rb::x11_utils::TryParse;
 
 use agent_desktop_core::{AdapterError, CursorOverlayControl, Deadline, FileLock};
 
-use crate::system::display::route::Route;
+use crate::system::display::display_error::display_cause_error;
+use crate::system::display::session_capabilities::SessionCapabilities;
+use crate::system::display::session_route::{Intent, Refusal, Route, route_for};
+use crate::system::display::session_services::Facts;
 
 #[path = "cursor_overlay_capture.rs"]
 mod capture;
@@ -40,7 +43,7 @@ pub(super) fn replied<R: TryParse>(
 }
 
 pub(super) fn connect(display: &str) -> Result<(RustConnection, usize), AdapterError> {
-    let (connection, root) = crate::system::x11::control_display::open(display)
+    let (connection, root) = crate::system::x11::protocol::open(display)
         .ok_or_else(|| error("The display did not answer the cursor connection"))?;
     let index = connection
         .setup()
@@ -54,11 +57,14 @@ pub(super) fn connect(display: &str) -> Result<(RustConnection, usize), AdapterE
 pub(crate) fn update(control: &CursorOverlayControl) -> Result<(), AdapterError> {
     control.validate()?;
     let deadline = Deadline::after(4_000)?;
-    match crate::system::display::display_server::require(deadline)? {
-        Route::X11(display) => {
-            crate::system::overlay::renderer::client::update(&display, control, deadline)
+    let caps = SessionCapabilities::current();
+    match route_for(&caps, &Facts::UNREAD, Intent::CursorOverlay) {
+        Route::X11(_) => {
+            let display = caps.require_x11(deadline)?;
+            crate::system::overlay::renderer::client::update(display, control, deadline)
         }
-        Route::Wayland => Err(AdapterError::not_supported("cursor overlay on Wayland")
+        Route::Unavailable(Refusal::NoDisplay(cause)) => Err(display_cause_error(&cause)),
+        _ => Err(AdapterError::not_supported("cursor overlay on Wayland")
             .with_details(serde_json::json!({"rendered": false, "cause": "wayland_session"}))),
     }
 }

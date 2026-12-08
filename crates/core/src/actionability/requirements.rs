@@ -67,7 +67,10 @@ impl ActionabilityRequirements {
     /// paths keep the geometry requirement, but an action typed through the
     /// keyboard never uses a pointer: a Wayland field reports no bounds, and
     /// waiting for one that can never arrive spends the whole budget on a
-    /// check the session cannot answer.
+    /// check the session cannot answer. An action the node's own capability
+    /// advertises is served without a pointer under any policy, so a caller
+    /// that passes `--headed` for consent and focus never demands screen
+    /// bounds the session cannot report.
     pub(crate) fn requires_geometry(
         &self,
         request: &crate::ActionRequest,
@@ -75,6 +78,13 @@ impl ActionabilityRequirements {
     ) -> bool {
         if request.action.delivered_by_keyboard() {
             return false;
+        }
+        let advertised = crate::actions::capability::contains_any(
+            available_actions,
+            crate::actions::capability::for_action(&request.action),
+        );
+        if !self.receives_events {
+            return !advertised;
         }
         if request.policy != crate::InteractionPolicy::headless() {
             return true;
@@ -91,20 +101,18 @@ impl ActionabilityRequirements {
         !(direct_pointer || direct_text)
     }
 
-    /// Whether a headless action reaches its target without a pointer: the
+    /// Whether an action reaches its target without a pointer: the
     /// delivery is semantic (a click through an advertised verb) or the
     /// action's own capability is advertised, and no cursor or hit test is
     /// involved. Headed, hover, drag and a click with no semantic verb are
-    /// pointer-delivered and never qualify.
+    /// pointer-delivered and never qualify, and a hit test needs the bounds
+    /// its pointer aims at.
     pub(crate) fn delivered_without_pointer(
         &self,
         request: &crate::ActionRequest,
         available_actions: &[String],
         pointer_delivery: PointerDelivery,
     ) -> bool {
-        if request.policy != crate::InteractionPolicy::headless() {
-            return false;
-        }
         match pointer_delivery {
             PointerDelivery::Physical => false,
             PointerDelivery::Semantic => true,

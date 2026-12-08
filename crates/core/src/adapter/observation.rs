@@ -361,6 +361,12 @@ pub trait ObservationOps: Send + Sync {
         Ok(())
     }
 
+    /// The `display` and `routes` fields a platform adds to `data.session` in
+    /// `status`. The default adds nothing.
+    fn session_surface(&self, _deadline: crate::Deadline) -> Option<serde_json::Value> {
+        None
+    }
+
     /// Whether the interactive session can be observed and driven. `None`
     /// means the platform has no session state to report.
     fn session_availability(&self) -> Option<crate::SessionAvailability> {

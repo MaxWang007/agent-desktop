@@ -4,6 +4,7 @@ use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 
 use super::walker::walk_levels;
 use super::walker_expand::{UNKNOWN_PID, child_elements, record_pids};
+use crate::tree::walk::WalkBudget;
 use crate::tree::{
     AtspiElement, ChildAddress, Expansion, Field, NodeClass, RawNode, Walk, WalkLimits, WalkedNode,
 };
@@ -56,7 +57,10 @@ fn a_node_reached_through_two_parents_is_visited_under_both() {
 fn a_node_budget_smaller_than_the_tree_marks_the_cut_nodes_and_the_result_incomplete() {
     let graph = Graph::from([("a", vec!["b", "c", "d"])]);
     let limits = WalkLimits {
-        max_nodes: 3,
+        budget: WalkBudget {
+            max_nodes: 3,
+            ..WalkBudget::default()
+        },
         ..WalkLimits::default()
     };
     let result = walk(&graph, &limits);

@@ -6,20 +6,20 @@
 //! Each cell is read with `Table.GetAccessibleAt` and keeps the index it has
 //! in the table, read with `Table.GetIndexAt`.
 
+use crate::tree::interfaces::TABLE_INTERFACE;
 use agent_desktop_core::AdapterError;
-use futures_util::stream::{self, StreamExt};
 use zbus::Connection;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::system::{ACCESSIBLE_INTERFACE, PROPERTIES_INTERFACE};
+use crate::tree::element::child_list::collect_bounded;
+use crate::tree::properties::absence::Liveness;
 use crate::tree::properties::interface_reads::{SCREEN_COORDINATES, fetch_extents};
-use crate::tree::properties::liveness::Liveness;
 use crate::tree::properties::node_read::{
-    COMPONENT_INTERFACE, NULL_PATH, Reply, call, deserialize, field,
+    COMPONENT_INTERFACE, Reply, call, deserialize, field, is_null_object,
 };
 use crate::tree::{AtspiElement, ChildAddress, Field};
 
-pub(super) const TABLE_INTERFACE: &str = "org.a11y.atspi.Table";
 const INSET: i32 = 5;
 const CELLS_IN_FLIGHT: usize = 32;
 
@@ -27,7 +27,7 @@ type Cell = (ChildAddress, usize);
 
 fn address_of(entry: (String, OwnedObjectPath)) -> Option<ChildAddress> {
     let (bus, path) = entry;
-    (!bus.is_empty() && path.as_str() != NULL_PATH).then(|| (bus, path.to_string()))
+    (!is_null_object(&bus, path.as_str())).then(|| (bus, path.to_string()))
 }
 
 async fn read_i32(
@@ -79,21 +79,12 @@ async fn cell_at(
 }
 
 fn is_child_of(parent: Reply, table: &AtspiElement) -> bool {
-    use zbus::zvariant::{OwnedValue, Structure, Value};
-    let Some(value) = parent
+    use zbus::zvariant::OwnedValue;
+    parent
         .ok()
         .and_then(|reply| reply.body().deserialize::<OwnedValue>().ok())
-    else {
-        return false;
-    };
-    let Ok(structure) = Structure::try_from(value) else {
-        return false;
-    };
-    matches!(
-        structure.fields(),
-        [Value::Str(name), Value::ObjectPath(path)]
-            if name.as_str() == table.bus_name() && path.as_str() == table.path()
-    )
+        .and_then(crate::tree::properties::cell_place::address_of)
+        .is_some_and(|(bus, path)| bus == table.bus_name() && path == table.path())
 }
 
 /// The row and column of the cell shown at one screen point. The hit must be
@@ -220,13 +211,12 @@ pub(super) async fn read_table_view(
     let mut positions = rectangle(first, last, limit.saturating_add(1));
     let mut whole = positions.len() <= limit;
     positions.truncate(limit);
-    let reads: Vec<Result<Field<Cell>, AdapterError>> = stream::iter(
+    let reads: Vec<Result<Field<Cell>, AdapterError>> = collect_bounded(
+        CELLS_IN_FLIGHT,
         positions
             .into_iter()
             .map(|(row, column)| cell_at(connection, table, row, column, liveness)),
     )
-    .buffered(CELLS_IN_FLIGHT)
-    .collect()
     .await;
     let mut cells = Vec::with_capacity(reads.len());
     for read in reads {

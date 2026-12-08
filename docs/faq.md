@@ -8,6 +8,10 @@ agent-desktop is a CLI and C library. It reads the accessibility tree of desktop
 
 No. Commands that take a ref find the element in the accessibility tree, not by matching pixels. `screenshot` is a separate command. An app that publishes no accessibility tree is not visible to agent-desktop.
 
+## How is agent-desktop different from PyAutoGUI, nut.js, or a model's computer-use tool?
+
+All three send input at screen coordinates, so the click depends on where the target happened to be. agent-desktop sends actions at a ref, and a UI that changed gives `STALE_REF` instead of a click on whatever now occupies those pixels. PyAutoGUI and nut.js also leave verification to you; a model's computer-use tool pays for an image and a model call at every step. Reach for a screenshot tool when an app publishes no accessibility tree, and for a coordinate library when you have a fixed layout and no need to read the UI back. [Choosing an approach](https://agent-browser.dev/desktop/guides/choosing-an-approach) compares them side by side, including when each is the better choice.
+
 ## How does agent-desktop work?
 
 `snapshot` reads an app's accessibility tree and prints it as JSON, with a ref for each element an agent can act on. Actions take a ref from a snapshot, and each command prints one JSON envelope. The [introduction](https://agent-browser.dev/desktop) shows the components, from the CLI or C library down to the platform accessibility API.

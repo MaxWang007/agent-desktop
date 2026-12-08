@@ -121,6 +121,7 @@ fn dismiss_shell_popup(display: &str) -> Result<(), String> {
             Step::Key { code, down: false },
         ],
         release_origin: None,
+        receiver: None,
     };
     let lease = crate::system::interaction::interaction_lease::acquire(deadline(8_000))
         .map_err(|error| format!("{error:?}"))?;
@@ -184,6 +185,7 @@ fn live_a_key_left_held_by_a_killed_client_is_released_by_the_next_call() {
                 Step::Pause(Duration::from_secs(60)),
             ],
             release_origin: None,
+            receiver: None,
         };
         let lease = crate::system::interaction::interaction_lease::acquire(deadline(70_000))
             .expect("lease");
@@ -223,6 +225,7 @@ fn live_a_key_left_held_by_a_killed_client_is_released_by_the_next_call() {
     let nudge = Plan {
         steps: vec![Step::MoveTo { x: 3, y: 3 }],
         release_origin: None,
+        receiver: None,
     };
     let lease =
         crate::system::interaction::interaction_lease::acquire(deadline(8_000)).expect("lease");

@@ -1,4 +1,7 @@
-use super::{foreground_targets, logical_point, require_clear, require_no_foreground, same_bus};
+use super::{
+    foreground_targets, logical_frame, logical_point, require_clear, require_no_foreground,
+    same_bus, screen_origin,
+};
 use crate::tree::{AtspiElement, Extents};
 use agent_desktop_core::{
     AdapterError, DeclaredEffect, DeliverySemantics, Effect, ErrorCode, InteractionPolicy, Point,
@@ -84,7 +87,6 @@ fn an_unreadable_ancestor_is_refused_unsent_without_headed() {
     let details = refusal.details.as_ref().unwrap();
     assert_eq!(details["foreground_effect"], serde_json::json!(true));
     assert_eq!(details["kind"], serde_json::json!("opens_dialog"));
-    assert!(require_clear(InteractionPolicy::headed(), reads()).is_ok());
 }
 
 #[test]
@@ -148,4 +150,36 @@ fn scaled_x11_window_points_validate_in_listed_units_and_unscale_for_atspi() {
 
     let unscaled = logical_point(frame, None, &Point { x: 120.0, y: 80.0 }).unwrap();
     assert_eq!(unscaled, (120, 80));
+}
+
+fn rect(x: i32, y: i32, width: i32, height: i32) -> Extents {
+    Extents {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[test]
+fn a_qt_window_whose_window_extents_grow_by_its_origin_is_fitted_by_its_screen_size() {
+    let listed = Some(Rect {
+        x: 40.0,
+        y: 69.0,
+        width: 600.0,
+        height: 900.0,
+    });
+    let screen = Some(rect(40, 69, 600, 900));
+    for window in [
+        rect(0, 0, 640, 969),
+        rect(0, 0, 640, 930),
+        rect(0, 0, 600, 900),
+    ] {
+        let point = Point { x: 300.0, y: 60.0 };
+        let frame = logical_frame(window, screen);
+        assert_eq!(logical_point(frame, listed, &point).unwrap(), (300, 60));
+        assert_eq!(screen_origin(window, screen), Some((40, 69)));
+    }
+    let grown = logical_point(rect(0, 0, 640, 969), listed, &Point { x: 300.0, y: 60.0 });
+    assert_eq!(grown.unwrap_err().code, ErrorCode::ActionNotSupported);
 }

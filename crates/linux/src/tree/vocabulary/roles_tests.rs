@@ -2,7 +2,7 @@ use agent_desktop_core::{LocatorField, Role};
 
 use super::{resolve_role, role_of};
 use crate::tree::test_support::helpers::{attributes, words};
-use crate::tree::vocabulary::state_bits::{EDITABLE, FOCUSABLE, HAS_POPUP, READ_ONLY, SENSITIVE};
+use crate::tree::vocabulary::states::{EDITABLE, FOCUSABLE, HAS_POPUP, READ_ONLY, SENSITIVE};
 use crate::tree::{Field, NodeTraits};
 
 fn states(bits: &[u32]) -> Field<Vec<u32>> {
@@ -24,7 +24,7 @@ fn plain(number: u32) -> Role {
 
 #[test]
 fn unknown_role_numbers_remain_unknown() {
-    for number in [130, 131, 1000, u32::MAX] {
+    for number in [131, 1000, u32::MAX] {
         assert_eq!(plain(number), Role::Unknown, "number {number}");
     }
 }
@@ -162,4 +162,20 @@ fn a_gtk_switch_resolves_switch_and_every_other_check_box_stays_checkbox() {
         role_token(&traits_of(43, "switch"), &[("toolkit", "GTK")]),
         LocatorField::Known("button".to_owned())
     );
+}
+
+#[test]
+fn the_switch_role_number_is_a_switch_on_every_toolkit_and_role_name() {
+    let switch = LocatorField::Known("switch".to_owned());
+    for (role_name, pairs) in [
+        ("switch", &[("toolkit", "GTK")][..]),
+        ("switch", &[("toolkit", "Qt")][..]),
+        ("toggle switch", &[][..]),
+    ] {
+        assert_eq!(
+            role_token(&traits_of(130, role_name), pairs),
+            switch,
+            "role name {role_name:?}"
+        );
+    }
 }

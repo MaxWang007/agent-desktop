@@ -20,12 +20,15 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 SCRIPT_PRIVATE_SESSION = SCRIPTS_DIR / "private-session.sh"
 SCRIPT_MUTTER_SHELL = SCRIPTS_DIR / "private-mutter-shell.sh"
 SCRIPT_WAYLAND_SHELL = SCRIPTS_DIR / "private-wayland-shell.sh"
+SCRIPT_WLROOTS_SHELL = SCRIPTS_DIR / "private-wlroots-shell.sh"
 
 _INNER_WRAPPERS = {
     "x11-openbox": (),
     "x11-mutter": ("SCRIPT_MUTTER_SHELL",),
     "wayland": ("SCRIPT_WAYLAND_SHELL",),
+    "wayland-wlr": ("SCRIPT_WLROOTS_SHELL",),
 }
+NATIVE_WAYLAND = ("wayland", "wayland-wlr")
 
 ENV_FILE_VAR = "AD_TIER_ENV_FILE"
 RELEASE_FILE_VAR = "AD_TIER_RELEASE_FILE"
@@ -71,7 +74,7 @@ def _tier_argv(name: str) -> list[str]:
         argv.append("--wm")
     argv.append("--")
     for attr in _INNER_WRAPPERS[name]:
-        argv += [str(globals()[attr]), "--"]
+        argv += ["bash", str(globals()[attr]), "--"]
     argv += ["bash", "-c", _PAYLOAD]
     return argv
 
@@ -210,13 +213,13 @@ def _build_tier(name: str, env_values: dict[str, str]) -> Tier:
     libraries = list(dict.fromkeys(path for path in libraries if path))
     if libraries:
         env["LD_LIBRARY_PATH"] = os.pathsep.join(libraries)
-    if name == "wayland":
+    if name in NATIVE_WAYLAND:
         env.pop("DISPLAY", None)
         env.update(GDK_BACKEND="wayland", XDG_SESSION_TYPE="wayland")
     return Tier(
         name=name,
         runtime_dir=runtime_dir,
-        display=None if name == "wayland" else env_values.get("DISPLAY") or None,
+        display=None if name in NATIVE_WAYLAND else env_values.get("DISPLAY") or None,
         wayland_display=env_values.get("WAYLAND_DISPLAY") or None,
         bus_address=env_values["DBUS_SESSION_BUS_ADDRESS"],
         a11y_bus_address=env_values.get("AT_SPI_BUS_ADDRESS", ""),

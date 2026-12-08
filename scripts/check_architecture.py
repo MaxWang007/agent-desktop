@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 
 PLATFORMS = ("macos", "windows", "linux")
 PLATFORM_PACKAGES = {f"agent-desktop-{p}" for p in PLATFORMS}
@@ -27,7 +28,7 @@ CORE_PACKAGE = "agent-desktop-core"
 CORE_DEPENDENCIES = {"serde", "serde_json", "thiserror", "tracing", "rustc-hash", "base64", "libc", "smallvec"}
 PLATFORM_LAYERS = {"tree", "actions", "input", "system", "notifications"}
 PLATFORM_FILES = {"lib.rs", "adapter.rs"}
-PLATFORM_OPTIONAL = {"adapter_tests.rs", "bin"}
+PLATFORM_OPTIONAL = {"adapter_tests.rs", "adapter_contract_tests.rs", "bin"}
 CORE_TOP_FILES = {"lib.rs"}
 CORE_DOMAINS = {"actionability", "actions", "adapter", "commands", "context", "cursor_overlay", "input",
                 "locator", "notifications", "ref_action", "refs", "response", "sandbox", "session",
@@ -94,8 +95,129 @@ LISTENER_ALLOWLIST = {
 }
 LISTENER = re.compile(r"(?<![A-Za-z0-9_])(?:(?:UnixListener|TcpListener|UdpSocket|UnixDatagram)\s*::\s*bind\w*"
                       r"|CreateNamedPipe[AW]?|NamedPipeServer|ServerOptions|libc\s*::\s*listen)(?![A-Za-z0-9_])")
+# The display session is read in few places, and a compositor or desktop is never named. G13a names are banned in
+# every runtime file. G13b names are read only in the listed files; the list only shrinks, and every entry must still
+# match. Paths are relative to the repo root.
+COMPOSITOR_LITERALS = ("HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET", "I3SOCK", "KDE_FULL_SESSION",
+                       "GNOME_SHELL_SESSION_MODE")
+SESSION_ENV_LITERALS = ("WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
+                        "DESKTOP_SESSION")
+SESSION_ENV_ALLOWLIST = {
+    "crates/linux/src/system/app/app_alias.rs",
+    "crates/linux/src/system/display/session_capabilities.rs",
+}
+# G14: a type or function that branches on the session kind. The list only shrinks and every entry must still match.
+SESSION_BRANCH_ALLOWLIST = {
+    "crates/linux/src/system/display/session_capabilities.rs",
+    "crates/linux/src/system/display/session_route.rs",
+    "crates/linux/src/system/x11/reader.rs",
+    # KTD6: SurfaceState carries the transport of a surface, X11 native or Wayland
+    "crates/linux/src/system/window/surface_state.rs",
+}
+SESSION_BRANCH_FNS = ("is_wayland", "on_wayland", "is_x11", "on_x11")
+X11_VARIANT = re.compile(r"X11(?:Native)?")
+WAYLAND_VARIANT = re.compile(r"Wayland(?:Native)?")
+# G15a: only these files open a display connection, for the reason beside them. A new entry is a review decision.
+CONNECT_HOMES = {
+    "crates/linux/src/system/x11/bounded.rs": "the bounded X11 connect every X11 read goes through",
+    "crates/linux/src/input/clipboard/owner/owner_wire.rs": "the clipboard owner process's own X11 connection",
+    "crates/linux/src/system/display/wayland_registry.rs": "the one bounded Wayland connect every Wayland read goes through",
+    "crates/linux/src/input/wayland/virtual_seat.rs": "the virtual keyboard and pointer connection of the WaylandSink, until it reuses the registry connect",
+}
+CONNECT_CALL = re.compile(
+    r"(?<![A-Za-z0-9_])(?:(?:RustConnection|XCBConnection)\s*::\s*connect\w*|x11rb\s*::\s*connect(?![A-Za-z0-9_])"
+    r"|connect_to_stream\w*|Connection\s*::\s*(?:connect_to_env|from_socket)(?![A-Za-z0-9_])"
+    r"|connect_to_env(?![A-Za-z0-9_])|wayland_client\s*::\s*Connection\s*::)")
+# G15b: the resolve tree reads no display, window or placement module.
+G15_RESOLVE_IMPORT_BAN = True
+RESOLVE_DIR = "crates/linux/src/tree/resolve/"
+RESOLVE_IMPORT = re.compile(
+    r"(?<![A-Za-z0-9_])(?:system\s*::\s*(?:display|x11|window)(?![A-Za-z0-9_])"
+    r"|system\s*::\s*\{[^}]*?(?<![A-Za-z0-9_])(?:display|x11|window)(?![A-Za-z0-9_])"
+    r"|tree\s*::\s*placement(?![A-Za-z0-9_])|tree\s*::\s*\{[^}]*?(?<![A-Za-z0-9_])placement(?![A-Za-z0-9_]))")
+# G16: a trait the linux crate defines needs two production impls. Impls in test files, inline test modules and
+# #[cfg(test)] items do not count. Keys are `<file>::<Trait>`. The list only shrinks and every entry must still match.
+SINGLE_IMPL_TRAIT_ALLOWLIST = {
+    "crates/linux/src/actions/select/select_route.rs::Pointer",
+    "crates/linux/src/actions/select/select_pointer_combo.rs::Choices",
+    "crates/linux/src/actions/select/select_popup.rs::ItemReader",
+    "crates/linux/src/input/clipboard/owner/owner_serve.rs::Wire",
+    "crates/linux/src/input/clipboard/owner/owner_spawn.rs::HandshakeProbe",
+    "crates/linux/src/input/wayland/eis_session.rs::EisConnection",  # one production impl (EisWire); the scripted peer of the EisSink tests is the second
+    "crates/linux/src/system/menu/menu_surface.rs::PopupReader",
+    "crates/linux/src/system/menu/menu_wait.rs::MenuWorld",
+    "crates/linux/src/system/process/process_state.rs::Observer",
+    "crates/linux/src/system/shell/light.rs::Nodes",
+    "crates/linux/src/system/shell/open.rs::Surface",
+    "crates/linux/src/system/signal/mod.rs::Kernel",
+    "crates/linux/src/system/tray/execute.rs::ItemWire",
+    "crates/linux/src/system/x11/stacking/types.rs::StackingSource",
+    "crates/linux/src/tree/capabilities/text_selection.rs::TextSource",
+    "crates/linux/src/tree/hit_test/hit_descent.rs::NodeSource",
+    "crates/linux/src/tree/hit_test/mod.rs::HitWorld",
+}
+# G17: a fn outside the capability homes whose whole body is one call that passes its own parameters unchanged and in
+# order. Narrow shape: `call(a, b)`, optionally ending in `?`, `.await` or `.into()` and wrapped in `Ok(..)`; at least one
+# parameter; trait impl methods and tuple-struct or enum-variant constructors are exempt. Keys are `<file>::<fn>`.
+# The list only shrinks and every entry must still match.
+PASSTHROUGH_ALLOWLIST = {
+    "crates/linux/src/actions/call.rs::stale",
+    "crates/linux/src/notifications/mod.rs::check_support",
+    "crates/linux/src/system/process/process_facts.rs::lookup",
+    "crates/linux/src/system/shell/mod.rs::is_shell_process",
+    "crates/linux/src/system/tray/call.rs::session",
+    "crates/linux/src/system/x11/bounded.rs::start",
+}
+PASSTHROUGH_HOME = re.compile(r"crates/linux/src/(?:[^/]+/)?adapter\.rs")
+TRAIT_DEF = re.compile(r"(?<![A-Za-z0-9_])trait\s+([A-Za-z_]\w*)")
+TRAIT_IMPL_HEAD = re.compile(
+    r"(?<![A-Za-z0-9_])impl\s*(?:<[^{};]*?>)?\s*(?:::)?(?P<prefix>(?:[A-Za-z_]\w*\s*::\s*)*)(?P<trait>[A-Za-z_]\w*)\s*(?:<[^{};]*?>)?\s+for\s[^{};]*\{")
+FN_HEAD = re.compile(r"(?<![A-Za-z0-9_])fn\s+([A-Za-z_]\w*)\s*([<(])")
+PASSTHROUGH_CALL = re.compile(
+    r"(?P<callee>[A-Za-z_][\w:.<>]*)\((?P<args>[A-Za-z_]\w*(?:,[A-Za-z_]\w*)*)\)(?:\?|\.await|\.into\(\))*")
+PASSTHROUGH_NOT_CALLEE = re.compile(r"[A-Z]\w*|Self|Box::new|Arc::new|Rc::new|Some|Err")
 HOST_MARKER = "AGENT_DESKTOP_INTERNAL_COMMAND_HOST"
 HOST_MARKER_ALLOWLIST = {"crates/macos/src/system/process/legacy_host.rs"}
+# Ratchet history: 554/57216 measured after U1. U3 +2/+416: bounded provider runner (KTD20).
+# U4 +0/+83: sandbox guests refuse launch overrides of their private endpoints and take their interaction lease in their own runtime dir.
+# PR2 557/57873, +3/+657 over PR1: the bounded provider runner and the X11 sandbox provider (U3, U4); the restack cut -0/-2.
+# U5a -2/+447 (58162 after the U4 rebase): SessionCapabilities record beside the old display shims.
+# U5b +0/+119: one-scope bus slot and toolkit key. U6 -3/-8: probe sites read the record; route.rs, input/backend.rs, display_server.rs and the shims are gone.
+# U7 +1/+88: status readiness reducer over route_for.
+# PR3 554/58811, -3/+938 over PR2: the SessionCapabilities record, its one route chooser and the status reducer (U5a to U7); the restack cut -0/-21.
+# U8 U9 U10: identity-only resolution, dead-token fallback under verified absence, tray reads with Get.
+# R7 (PR4): +65 lines (58916 -> 58981 at the restack), identity read for nameless list items closes a measured wrong-row click (21/27 -> 0); the PR1-PR4 cuts removed 23 lines (PR2 -2, PR3 -21), not an offset.
+# PR4 555/59064, +1/+253 over PR3: identity-only resolution and the dead-token fallback (U8 to U10), the gone-window STALE_REF in the adapter instead of core, nameless rows bound to their text (R7), GTK3 element tokens with death proved by empty reads (R9), Qt class-tail ids kept and cells repeating their table's id placed by position (+0/+10).
+# PR5 500/60664, -55/+1600 over PR4, a capability raise: X11 behind one read type (U11 -48/-26), the SurfaceState record with a truthful native correlation (U12 -12/+422), one calibrated transform and visibility rule (U13 +5/+1260), an unanswered frame read as a TIMEOUT instead of a closed window (+0/+19); the restack cut -0/-75.
+# PR6 445/61536, -55/+872 over PR5: focus, capture and overlay on SurfaceState (U14 +0/+480), the lifecycle services (U15 -27/+188), shell, tray and notifications (U16 -29/-93), the U15 and U16 fixes and the G3 notification disposition (+1/+332, of it +194 for the message list a mutation opens and the working surface list); the restack cut -0/-35.
+# PR7 395/62148, -50/+612 over PR6: the tree observation layer (U17 -32/-113), the actions layer judged by readback (U18 -21/+230), the set-focus gate, the five-state foreground report, the verbless check box and field focus by pointer, and the one-step headed combo select (+3/+518); the restack cut -0/-23.
+LINUX_RUNTIME_FILE_BUDGET = 430
+LINUX_RUNTIME_LINE_BUDGET = 71902
+
+KILL_ALLOWED = {
+    "crates/linux/src/system/process/signal.rs",
+    "crates/linux/src/system/process/bounded_command.rs",
+    "crates/linux/src/system/process/interrupt_forwarding.rs",
+}
+KILL_CALL = re.compile(r"(?<![A-Za-z0-9_])libc\s*::\s*kill\s*\(|rustix\s*::\s*process\s*::\s*kill_process[A-Za-z_]*\s*\(")
+CONTROL_HOME = "crates/linux/src/system/x11/control/control_send.rs"
+CONTROL_CALLERS = ("crates/linux/src/system/window/window_op", "crates/linux/src/system/focus/")
+CONTROL_CALL = re.compile(r"(?<![A-Za-z0-9_])(?:write_window|activate_window)\s*\(")
+DELIVER_PLAN = "crates/linux/src/input/deliver.rs"
+DISPATCH_PLAN = "crates/linux/src/actions/dispatch.rs"
+CONSENT_ENTRY_POINTS = (
+    (DELIVER_PLAN, ("mouse_event", "drag")),
+    (DISPATCH_PLAN, ()),
+    ("crates/linux/src/actions/window_click.rs", ()),
+    ("crates/linux/src/system/focus/key_dispatch.rs", ()),
+    ("crates/linux/src/system/focus/escape_popup.rs", ()),
+    ("crates/linux/src/system/shell/open.rs", ()),
+)
+OWNER_DATA_CONTROL = "crates/linux/src/input/clipboard/owner/owner_data_control.rs"
+OWNER_SPAWN = re.compile(r"(?:std\s*::\s*)?thread\s*::\s*spawn\s*\(")
+PREDICTABLE_TEMP = re.compile(r"std::env\s*::\s*temp_dir\s*\(\s*\)[\s\S]{0,200}?std::process\s*::\s*id\s*\(\s*\)")
+ATOMIC_PRIVATE_DIR = re.compile(r"DirBuilder[\s\S]{0,80}mode\s*\(\s*0o700\s*\)[\s\S]{0,40}create\s*\(")
+RESOLVE_SAVED_REF = "crates/core/src/refs/resolve_saved_ref.rs"
 TEST_FILE = re.compile(r"(^|/)tests/|_tests\.rs$|test_support")
 TEST_MODULE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 
@@ -467,17 +589,21 @@ def check(repo):
             if not (os.path.isfile(full) or (os.path.isdir(full) and has_files(full))):
                 err("G7", f"{rel_root}/{e} is listed but missing")
 
-    declared = {}
-    for f, src in sources.items():
+    def mod_target(f, path_lit, name):
         here = os.path.dirname(f)
         base = os.path.basename(f)
         owned_dir = here if base in ("mod.rs", "lib.rs", "main.rs") else os.path.join(here, base[:-3])
+        if path_lit is None:
+            return [os.path.normpath(os.path.join(owned_dir, name + ".rs")),
+                    os.path.normpath(os.path.join(owned_dir, name, "mod.rs"))]
+        return [os.path.normpath(os.path.join(here, path_lit))]
+
+    declared = {}
+    for f, src in sources.items():
+        here = os.path.dirname(f)
         for name, attrs, path_lit in mod_decls(src):
-            if path_lit is None:
-                target = os.path.normpath(os.path.join(owned_dir, name + ".rs"))
-            else:
-                target = os.path.normpath(os.path.join(here, path_lit))
-            declared[target] = (f, cfg_test(attrs))
+            for target in mod_target(f, path_lit, name):
+                declared[target] = (f, cfg_test(attrs))
         for macro, lit, _ in includes(src):
             if macro == "include" and lit:
                 declared[os.path.normpath(os.path.join(here, lit))] = (f, True)
@@ -540,7 +666,390 @@ def check(repo):
         owner = os.path.join(os.path.dirname(os.path.dirname(f)), os.path.basename(os.path.dirname(f)) + ".rs")
         if not (same or os.path.normpath(declarer) == os.path.normpath(owner)):
             err("G10", f"{rel} is declared from {os.path.relpath(declarer, repo)}; tests live beside the code they test")
+
+    crate_roots = set()
+    for p in PLATFORMS + ("core", "ffi"):
+        top = os.path.join(repo, "crates", p, "src")
+        crate_roots.update(os.path.normpath(os.path.join(top, r)) for r in ("lib.rs", "main.rs"))
+        bin_dir = os.path.join(top, "bin")
+        if os.path.isdir(bin_dir):
+            for e in sorted(os.listdir(bin_dir)):
+                if e.endswith(".rs"):
+                    crate_roots.add(os.path.normpath(os.path.join(bin_dir, e)))
+                elif os.path.isfile(os.path.join(bin_dir, e, "main.rs")):
+                    crate_roots.add(os.path.normpath(os.path.join(bin_dir, e, "main.rs")))
+    for f in sources:
+        rel = os.path.relpath(f, repo).replace(os.sep, "/")
+        norm = os.path.normpath(f)
+        if not re.match(r"crates/[^/]+/src/", rel) or rel.endswith("_tests.rs"):
+            continue
+        if norm not in crate_roots and norm not in declared:
+            err("G18", f"{rel} is declared by no module; it does not compile. Declare it or delete it")
+
+    linux_src = os.path.join(repo, "crates", "linux", "src")
+    linux_reached = linux_reached_files(linux_src, sources, mod_target) if os.path.isdir(linux_src) else set()
+    if os.path.isdir(linux_src):
+        for base, dirs, files in os.walk(linux_src):
+            for name in sorted(files):
+                if not name.endswith(".rs"):
+                    err("G18", f"{os.path.relpath(os.path.join(base, name), repo).replace(os.sep, '/')} is not Rust; "
+                               "crates/linux/src holds .rs files only")
+        measured_files, measured_lines = linux_runtime(linux_reached)
+        if measured_files > LINUX_RUNTIME_FILE_BUDGET or measured_lines > LINUX_RUNTIME_LINE_BUDGET:
+            err("G19", f"linux runtime footprint is {measured_files} files / {measured_lines} lines, over the budget "
+                       f"{LINUX_RUNTIME_FILE_BUDGET}/{LINUX_RUNTIME_LINE_BUDGET}")
+        if measured_files < LINUX_RUNTIME_FILE_BUDGET or measured_lines < LINUX_RUNTIME_LINE_BUDGET:
+            err("G19", f"linux runtime footprint is {measured_files} files / {measured_lines} lines, under the budget "
+                       f"{LINUX_RUNTIME_FILE_BUDGET}/{LINUX_RUNTIME_LINE_BUDGET}; lower the budget to "
+                       f"{measured_files}/{measured_lines}")
+    linux_session_checks(repo, sources, linux_reached, err)
+    linux_invariant_checks(repo, sources, linux_reached, declared, err)
+    linux_shape_checks(repo, sources, linux_reached, err)
     return errors
+
+
+def enum_variants(code):
+    """Yield (enum name, variant names) for every enum in the code."""
+    for m in re.finditer(r"(?<![A-Za-z0-9_])enum\s+([A-Za-z_]\w*)[^{;]*\{", code):
+        end = balanced(code, m.end() - 1)
+        body, depth, top = code[m.end():end - 1], 0, []
+        for ch in body:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif depth == 0:
+                top.append(ch)
+            if depth == 0 and ch in ")]}":
+                top.append(" ")
+        names = [re.match(r"\s*([A-Za-z_]\w*)", seg) for seg in "".join(top).split(",")]
+        yield m.group(1), [n.group(1) for n in names if n]
+
+
+def linux_session_checks(repo, sources, reached, err):
+    seen_env, seen_branch = set(), set()
+    for f in sorted(reached):
+        src = sources[f]
+        rel = os.path.relpath(f, repo).replace(os.sep, "/")
+        code = production_code(src.code)
+        lits = {src.lits[int(i)] for i in STR.findall(code)}
+        named = lambda name: any(l == name or l.startswith(name + "=") for l in lits)
+        for name in COMPOSITOR_LITERALS:
+            if named(name):
+                err("G13", f"{rel} names {name}; a compositor or desktop is never named, route by what the session advertises")
+        read = [n for n in SESSION_ENV_LITERALS if named(n)]
+        if read:
+            if rel in SESSION_ENV_ALLOWLIST:
+                seen_env.add(rel)
+            else:
+                err("G13", f"{rel} reads the display-session environment ({', '.join(read)}); only the files in "
+                           "SESSION_ENV_ALLOWLIST may")
+        branch = []
+        for name, variants in enum_variants(code):
+            if (any(X11_VARIANT.fullmatch(v) for v in variants) and any(WAYLAND_VARIANT.fullmatch(v) for v in variants)) \
+                    or ("NotX11" in variants and "NoManager" in variants):
+                branch.append(f"enum {name}")
+        for name in SESSION_BRANCH_FNS:
+            if re.search(rf"(?<![A-Za-z0-9_])fn\s+{name}(?![A-Za-z0-9_])", code):
+                branch.append(f"fn {name}")
+        if branch:
+            if rel in SESSION_BRANCH_ALLOWLIST:
+                seen_branch.add(rel)
+            else:
+                err("G14", f"{rel} branches on the session kind ({', '.join(branch)}); only the files in "
+                           "SESSION_BRANCH_ALLOWLIST may")
+        call = CONNECT_CALL.search(code)
+        if call and rel not in CONNECT_HOMES:
+            err("G15", f"{rel} opens a display connection ({re.sub(chr(92) + 's+', '', call.group(0))}); only the files in "
+                       "CONNECT_HOMES may, so a new home is a review decision")
+        if named("GetAll"):
+            err("G15", f"{rel} names Properties.GetAll; it crashes Qt applications, so read one property at a time with Get")
+        if G15_RESOLVE_IMPORT_BAN and rel.startswith(RESOLVE_DIR) and RESOLVE_IMPORT.search(code):
+            err("G15", f"{rel} reads the display, window or placement modules; the resolve tree stays free of them")
+    for stale in sorted(SESSION_ENV_ALLOWLIST - seen_env):
+        err("G13", f"SESSION_ENV_ALLOWLIST lists {stale}, which no longer reads the display-session environment")
+    for stale in sorted(SESSION_BRANCH_ALLOWLIST - seen_branch):
+        err("G14", f"SESSION_BRANCH_ALLOWLIST lists {stale}, which no longer branches on the session kind")
+
+
+def attrs_before(code, pos):
+    """The attribute text between the previous item boundary and code[pos]."""
+    start = max(code.rfind(";", 0, pos), code.rfind("}", 0, pos), code.rfind("{", 0, pos)) + 1
+    return code[start:pos]
+
+
+def split_top(text):
+    parts, depth, cur = [], 0, []
+    for i, ch in enumerate(text):
+        if ch in "([{" or (ch == "<" and text[i - 1:i + 1] != "-<"):
+            depth += 1
+        elif ch in ")]}" or (ch == ">" and text[i - 1:i] != "-"):
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def trait_impl_spans(code):
+    """(start, end) of every `impl ... for ... { }` block."""
+    spans = []
+    for m in TRAIT_IMPL_HEAD.finditer(code):
+        end = balanced(code, m.end() - 1)
+        spans.append((m.start(), end))
+    return spans
+
+
+def passthrough_fns(code):
+    """Names of fns outside trait impls whose whole body is one call over their own parameters, in order."""
+    spans = trait_impl_spans(code)
+    found = []
+    for m in FN_HEAD.finditer(code):
+        if any(a <= m.start() < b for a, b in spans) or cfg_test(attrs_before(code, m.start())):
+            continue
+        i = m.end() - 1
+        if code[i] == "<":
+            depth = 0
+            while i < len(code):
+                depth += (code[i] == "<") - (code[i] == ">" and code[i - 1] != "-")
+                i += 1
+                if depth == 0:
+                    break
+            while code[i].isspace():
+                i += 1
+            if code[i] != "(":
+                continue
+        close = balanced(code, i)
+        names = []
+        for p in split_top(code[i + 1:close - 1]):
+            if re.fullmatch(r"&?\s*(?:'\w+\s+)?(?:mut\s+)?self(?:\s*:.*)?", p, re.S):
+                continue
+            pm = re.match(r"(?:mut\s+)?([A-Za-z_]\w*)\s*:", p)
+            if not pm:
+                names = None
+                break
+            names.append(pm.group(1))
+        if not names:
+            continue
+        j = close
+        while j < len(code) and code[j] not in "{;":
+            j += 1
+        if j >= len(code) or code[j] != "{":
+            continue
+        body = re.sub(r"\s+", "", code[j + 1:balanced(code, j) - 1])
+        if body.startswith("Ok(") and body.endswith(")"):
+            body = body[3:-1]
+        cm = PASSTHROUGH_CALL.fullmatch(body)
+        if cm and cm.group("args").split(",") == names and not PASSTHROUGH_NOT_CALLEE.fullmatch(cm.group("callee")):
+            found.append(m.group(1))
+    return found
+
+
+def module_path(rel):
+    parts = rel.removeprefix("crates/linux/src/").removesuffix(".rs").split("/")
+    return parts[:-1] if parts[-1] == "mod" else parts
+
+
+def use_prefix(code, name):
+    pattern = re.compile(r"(?<![A-Za-z0-9_])use\s+([A-Za-z_][\w:\s]*?)::\s*(?:" + re.escape(name)
+                         + r"(?![A-Za-z0-9_])|\{[^{};]*?(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])[^{};]*?\})")
+    found = pattern.search(code)
+    return [seg.strip() for seg in found.group(1).split("::")] if found else []
+
+
+def resolve_trait(impl_rel, prefix, name, code, defs):
+    if len(defs) == 1:
+        return defs[0]
+    here = module_path(impl_rel)
+    segments = prefix or use_prefix(code, name)
+    if not segments:
+        same = [d for d in defs if d == impl_rel]
+        return same[0] if same else None
+    if segments[0] == "crate":
+        target = segments[1:]
+    elif segments[0] == "self":
+        target = here + segments[1:]
+    elif segments[0] == "super":
+        target = here[:-1] + segments[1:]
+    else:
+        target = segments
+    found = [d for d in defs if module_path(d)[-len(target):] == target] if target else []
+    return found[0] if len(found) == 1 else None
+
+
+def linux_invariant_checks(repo, sources, reached, declared, err):
+    """G20-G24: the Linux state machines and security invariants, read off the real sources."""
+    def rel_of(f):
+        return os.path.relpath(f, repo).replace(os.sep, "/")
+
+    def body_of(code, name):
+        m = re.search(rf"(?<![A-Za-z0-9_])fn\s+{name}\s*[<(]", code)
+        if not m:
+            return None
+        brace = code.find("{", m.end())
+        return code[m.start():balanced(code, brace)] if brace >= 0 else None
+
+    def match_arm(code, arrow):
+        i = arrow + 2
+        while i < len(code) and code[i] in " \t\n:":
+            i += 1
+        if i < len(code) and code[i] == "{":
+            return code[i:balanced(code, i)]
+        depth, j = 0, i
+        while j < len(code):
+            ch = code[j]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == "," and depth == 0:
+                break
+            j += 1
+        return code[i:j]
+
+    for f in sorted(reached):
+        rel = rel_of(f)
+        code = sources[f].code
+        for m in KILL_CALL.finditer(code):
+            if rel not in KILL_ALLOWED:
+                err("G20", f"{rel} signals a process outside the process-control home "
+                           f"{sorted(KILL_ALLOWED)}; a start-time or identity check must not be bypassed")
+        if rel != CONTROL_HOME:
+            for m in CONTROL_CALL.finditer(code):
+                if not rel.startswith(CONTROL_CALLERS):
+                    err("G21", f"{rel} calls {m.group(0).strip()} outside {CONTROL_CALLERS}; "
+                               "the surface-read transaction owns the window write")
+
+    consent = os.path.join(repo, "crates/linux/src/system/process/consent_surface.rs")
+    if consent in sources:
+        for rel, named in CONSENT_ENTRY_POINTS:
+            full = os.path.join(repo, rel)
+            if full not in sources:
+                continue
+            code = sources[full].code
+            if "consent_surface" not in code:
+                err("G22", f"{rel} never reaches consent_surface; every input and action entry point must refuse consent dialogs")
+            for name in named:
+                body = body_of(code, name)
+                if body is None or "consent_surface" not in body:
+                    err("G22", f"{rel}::{name} does not reach consent_surface before delivery")
+
+    owner = os.path.join(repo, OWNER_DATA_CONTROL)
+    if owner in sources:
+        for m in OWNER_SPAWN.finditer(sources[owner].code):
+            err("G22", f"{OWNER_DATA_CONTROL} spawns a thread for the owner write; the bound must be polled in-line, "
+                       "not handed to a thread (Finding #53)")
+
+    for f in sorted(sources):
+        rel = rel_of(f)
+        if not rel.startswith("crates/linux/src/"):
+            continue
+        decl = declared.get(os.path.normpath(f))
+        test_like = rel.endswith("_tests.rs") or "/test_support/" in rel or (decl is not None and decl[1])
+        if test_like and PREDICTABLE_TEMP.search(sources[f].code) and not ATOMIC_PRIVATE_DIR.search(sources[f].code):
+            err("G23", f"{rel} builds a shared temp path from the process id; another user can precreate it. "
+                       "Use the private ScratchDir helper")
+
+    resolve = os.path.join(repo, RESOLVE_SAVED_REF)
+    if resolve in sources:
+        code = sources[resolve].code
+        if "FullPredicate" not in code:
+            err("G24", f"{RESOLVE_SAVED_REF} judges a saved ref without FullPredicate")
+        for m in re.finditer(r"(?<![A-Za-z0-9_])is_dead_element_token\s*\(", code):
+            guard_end = code.find("=>", m.end())
+            if guard_end < 0 or ";" in code[m.end():guard_end]:
+                continue
+            arm = match_arm(code, guard_end)
+            if arm is not None and "FullPredicate" not in arm:
+                err("G24", f"{RESOLVE_SAVED_REF} falls back on a dead token without FullPredicate in the "
+                           "is_dead_element_token arm; resolve_by_proof alone re-lands on the predicate"
+                           "\'s twin (Finding #55)")
+
+
+
+def linux_shape_checks(repo, sources, reached, err):
+    defined, impls, passes = {}, [], {}
+    for f in sorted(reached):
+        src = sources[f]
+        rel = os.path.relpath(f, repo).replace(os.sep, "/")
+        code = production_code(src.code)
+        for m in TRAIT_DEF.finditer(code):
+            if not cfg_test(attrs_before(code, m.start())):
+                defined[(rel, m.group(1))] = True
+        for m in TRAIT_IMPL_HEAD.finditer(code):
+            if not cfg_test(attrs_before(code, m.start())):
+                prefix = [seg.strip() for seg in m.group("prefix").split("::") if seg.strip()]
+                impls.append((rel, prefix, m.group("trait"), code))
+        if not PASSTHROUGH_HOME.fullmatch(rel):
+            for name in passthrough_fns(code):
+                passes.setdefault(f"{rel}::{name}", 0)
+                passes[f"{rel}::{name}"] += 1
+    seen16 = set()
+    definitions = {}
+    for rel, name in sorted(defined):
+        definitions.setdefault(name, []).append(rel)
+    counts = {}
+    for impl_rel, prefix, name, code in impls:
+        owner = resolve_trait(impl_rel, prefix, name, code, definitions.get(name, []))
+        if owner is not None:
+            counts[(owner, name)] = counts.get((owner, name), 0) + 1
+    for rel, name in sorted(defined):
+        key = f"{rel}::{name}"
+        count = counts.get((rel, name), 0)
+        if count < 2:
+            if key in SINGLE_IMPL_TRAIT_ALLOWLIST:
+                seen16.add(key)
+            else:
+                err("G16", f"{rel} defines trait {name} with {count} production impl(s); a trait needs two, "
+                           "so use the concrete type or list it in SINGLE_IMPL_TRAIT_ALLOWLIST")
+    for stale in sorted(SINGLE_IMPL_TRAIT_ALLOWLIST - seen16):
+        err("G16", f"SINGLE_IMPL_TRAIT_ALLOWLIST lists {stale}, which no longer exists or now has two production impls")
+    seen17 = set()
+    for key in sorted(passes):
+        if key in PASSTHROUGH_ALLOWLIST:
+            seen17.add(key)
+        else:
+            err("G17", f"{key} only forwards its parameters to one call; call the target directly or list it in "
+                       "PASSTHROUGH_ALLOWLIST")
+    for stale in sorted(PASSTHROUGH_ALLOWLIST - seen17):
+        err("G17", f"PASSTHROUGH_ALLOWLIST lists {stale}, which no longer is a pass-through fn")
+
+
+def linux_reached_files(linux_src, sources, mod_target):
+    """The .rs files under crates/linux/src reachable from a crate root through non-test `mod` declarations."""
+    roots = [os.path.join(linux_src, "lib.rs"), os.path.join(linux_src, "main.rs")]
+    bin_dir = os.path.join(linux_src, "bin")
+    if os.path.isdir(bin_dir):
+        for e in sorted(os.listdir(bin_dir)):
+            roots.append(os.path.join(bin_dir, e) if e.endswith(".rs") else os.path.join(bin_dir, e, "main.rs"))
+    known = {os.path.normpath(f): f for f in sources}
+    reached, stack = set(), [os.path.normpath(r) for r in roots if os.path.normpath(r) in known]
+    while stack:
+        f = stack.pop()
+        if f in reached:
+            continue
+        reached.add(f)
+        src = sources[known[f]]
+        production = types.SimpleNamespace(code=production_code(src.code), lit=src.lit)
+        for name, attrs, path_lit in mod_decls(production):
+            for target in mod_target(known[f], path_lit, name):
+                if not cfg_test(attrs) and target in known and not TEST_FILE.search(os.path.relpath(target, linux_src).replace(os.sep, "/")):
+                    stack.append(target)
+    return {known[f] for f in reached}
+
+
+def linux_runtime(reached):
+    """(files, physical lines) of the reached linux runtime files."""
+    lines = 0
+    for f in reached:
+        with open(f, encoding="utf-8") as fh:
+            lines += len(fh.read().splitlines())
+    return len(reached), lines
 
 
 CLEAN = {
@@ -640,13 +1149,92 @@ PLANTS["G12"] = [
     ("crates/windows/src/system/host.rs", "fn f() { let _ = CreateNamedPipeW; }\n"),
     ("src/host.rs", "const MARKER: &str = \"AGENT_DESKTOP_INTERNAL_COMMAND_HOST=1\";\n"),
 ]
-SUPPORT = {"G2": {"crates/core/custom.rs": "fn main() {}\n"},
+PLANTS["G18"] = [
+    ("crates/core/src/tree/orphan.rs", "pub struct Orphan;\n"),
+    ("crates/linux/src/tree/orphan.rs", "pub struct Orphan;\n"),
+    ("crates/windows/src/system/orphan.rs", "pub struct Orphan;\n"),
+    ("crates/linux/src/tree/stray.py", "print(1)\n"),
+]
+PLANTS["G19"] = [("crates/linux/src/tree/extra.rs", "pub struct Extra;\n")]
+PLANTS["G13"] = [
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = std::env::var(\"WAYLAND_DISPLAY\"); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = std::env::var(\"WAYLAND_\\x44ISPLAY\"); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = std::env::var(\"XDG_CURRENT_DESKTOP\"); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = std::env::var(\"SWAYSOCK\"); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = std::env::var(\"HYPR\\x4cAND_INSTANCE_SIGNATURE\"); }\n"),
+]
+PLANTS["G14"] = [
+    ("crates/linux/src/input/leak.rs", "enum Kind { X11, Wayland }\n"),
+    ("crates/linux/src/input/leak.rs", "enum Kind { X11(u32), Other, Wayland { fd: i32 } }\n"),
+    ("crates/linux/src/input/leak.rs", "enum Why { NotX11, NoManager }\n"),
+    ("crates/linux/src/input/leak.rs", "fn is_wayland() -> bool { false }\n"),
+    ("crates/linux/src/input/leak.rs", "fn on_x11() -> bool { false }\n"),
+]
+PLANTS["G15"] = [
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = x11rb::rust_connection::RustConnection::connect(None); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = x11rb::connect(None); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = wayland_client::Connection::connect_to_env(); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = Connection::from_socket(s); }\n"),
+    ("crates/linux/src/input/leak.rs", "fn f() { let _ = call(\"GetAll\"); }\n"),
+]
+PLANTS["G16"] = [
+    ("crates/linux/src/tree/leak.rs", "trait Solo {}\nstruct X;\nimpl Solo for X {}\n"),
+    ("crates/linux/src/tree/leak.rs", "pub(crate) trait Unused {}\n"),
+    ("crates/linux/src/tree/leak.rs", "trait Solo<T> {}\nstruct X;\nimpl<T> crate::tree::Solo<T> for X {}\n#[cfg(test)]\nmod t { struct Y; impl super::Solo<u8> for Y {} }\n"),
+]
+PLANTS["G17"] = [
+    ("crates/linux/src/tree/leak.rs", "fn go(a: u32, b: u32) -> u32 { inner(a, b) }\n"),
+    ("crates/linux/src/tree/leak.rs", "struct S;\nimpl S { fn go(&self, a: u32) -> Result<u32, E> { Ok(self.inner.go(a)?.into()) } }\n"),
+    ("crates/linux/src/tree/leak.rs", "async fn go(a: u32) -> u32 { other::go(a).await }\n"),
+]
+DECLARE_LEAK = {"crates/linux/src/tree/mod.rs": "mod adapter;\nmod leak;\n"}
+DECLARE_INPUT_LEAK = {"crates/linux/src/input/mod.rs": "mod adapter;\nmod leak;\n"}
+SUPPORT = {"G13": DECLARE_INPUT_LEAK, "G14": DECLARE_INPUT_LEAK, "G15": DECLARE_INPUT_LEAK, "G16": DECLARE_LEAK, "G17": DECLARE_LEAK, "G19": {"crates/linux/src/tree/mod.rs": "mod adapter;\nmod extra;\n"},
+           "G2": {"crates/core/custom.rs": "fn main() {}\n"},
            "G8": {"crates/linux/src/input/real_tests.rs": "impl SystemOps for crate::adapter::A {}\n"}}
+
+
+PLANTS.update({
+    "G20": [("crates/linux/src/system/kill.rs", "fn f() { unsafe { libc::kill(-1, 9); } }\n")],
+    "G21": [("crates/linux/src/input/leak.rs", "fn f() { activate_window(caps, 1); }\n")],
+    "G22": [("crates/linux/src/input/deliver.rs", "fn mouse_event() {}\nfn drag() {}\n"),
+            ("crates/linux/src/actions/dispatch.rs", "fn f() {}\n"),
+            ("crates/linux/src/actions/window_click.rs", "fn f() {}\n"),
+            ("crates/linux/src/system/focus/key_dispatch.rs", "fn f() {}\n"),
+            ("crates/linux/src/system/focus/escape_popup.rs", "fn f() {}\n"),
+            ("crates/linux/src/system/shell/open.rs", "fn f() {}\n"),
+            ("crates/linux/src/input/clipboard/owner/owner_data_control.rs",
+             "fn f() { std::thread::spawn(move || write_bounded(fd, &bytes)); }\n")],
+    "G23": [("crates/linux/src/tree/temp_tests.rs",
+             'fn f() { let d = std::env::temp_dir().join(format!("ad-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap(); }\n')],
+    "G24": [("crates/core/src/refs/resolve_saved_ref.rs",
+             "use x::FullPredicate;\nfn resolve_saved_ref_landing() {\n"
+             "    match go(e) {\n"
+             "        Err(error) if is_dead_element_token(&error) => { resolve_by_proof(adapter, &tokenless, deadline, lease) }\n"
+             "        Err(error) => Err(error),\n"
+             "    }\n}\n")],
+})
+
+SUPPORT.update({
+    "G20": {"crates/linux/src/system/mod.rs": "mod adapter;\nmod kill;\n"},
+    "G21": {"crates/linux/src/input/mod.rs": "mod adapter;\nmod leak;\n"},
+    "G22": {"crates/linux/src/input/mod.rs": "mod adapter;\nmod deliver;\n",
+            "crates/linux/src/actions/mod.rs": "mod adapter;\nmod dispatch;\n",
+            "crates/linux/src/system/mod.rs": "mod adapter;\nmod process;\n",
+            "crates/linux/src/system/process/mod.rs": "mod consent_surface;\n",
+            "crates/linux/src/system/process/consent_surface.rs": "fn refuse_at() {}\n"},
+})
 
 
 def self_test():
     """Plant one violation per case in a minimal clean workspace; every case must fire, the clean tree must pass."""
     global CORE_OS_ALLOWLIST, LISTENER_ALLOWLIST, PROVIDERS_SOCKET_ALLOWLIST
+    global LINUX_RUNTIME_FILE_BUDGET, LINUX_RUNTIME_LINE_BUDGET
+    global SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES, G15_RESOLVE_IMPORT_BAN
+    global SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST
+    saved_shape = (SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST)
+    saved_session = (SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES, G15_RESOLVE_IMPORT_BAN)
+    saved_budgets = (LINUX_RUNTIME_FILE_BUDGET, LINUX_RUNTIME_LINE_BUDGET)
     saved = CORE_OS_ALLOWLIST
     saved_listeners = LISTENER_ALLOWLIST
     saved_provider_sockets = PROVIDERS_SOCKET_ALLOWLIST
@@ -672,7 +1260,14 @@ def self_test():
         CORE_OS_ALLOWLIST = set()
         LISTENER_ALLOWLIST = set()
         PROVIDERS_SOCKET_ALLOWLIST = {}
+        SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES = set(), set(), {}
+        SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST = set(), set()
         build({})
+        LINUX_RUNTIME_FILE_BUDGET = LINUX_RUNTIME_LINE_BUDGET = 0
+        measured = [re.search(r"is (\d+) files / (\d+) lines", e) for e in check(tmp) if e.startswith("G19:")]
+        if not measured or not measured[0]:
+            raise SystemExit("self-test: the clean fixture did not report its linux runtime footprint")
+        LINUX_RUNTIME_FILE_BUDGET, LINUX_RUNTIME_LINE_BUDGET = int(measured[0].group(1)), int(measured[0].group(2))
         clean = check(tmp)
         if clean:
             raise SystemExit("self-test: the clean fixture workspace reports violations:\n  " + "\n  ".join(clean))
@@ -683,6 +1278,113 @@ def self_test():
                 build(overrides)
                 if not [e for e in check(tmp) if e.startswith(rule + ":")]:
                     raise SystemExit(f"self-test: {rule} did not fire for its planted case in {path}")
+        solo = "crates/linux/src/tree/leak.rs"
+        two_impls = "trait Pair {}\nstruct X;\nstruct Y;\nimpl Pair for X {}\nimpl Pair for Y {}\n"
+        build({**DECLARE_LEAK, solo: two_impls + "impl ObservationOps for X {}\n#[cfg(test)]\nmod t { trait Local {} struct Z; impl Local for Z {} }\n"})
+        if [e for e in check(tmp) if e.startswith("G16:") and "Pair" in e]:
+            raise SystemExit("self-test: G16 fired for a trait with two production impls")
+        build({**DECLARE_LEAK, solo: "trait Fake {}\nstruct X;\nimpl Fake for X {}\n#[cfg(test)]\nmod t { struct Y; impl super::Fake for Y {} }\n"})
+        if not [e for e in check(tmp) if e.startswith("G16:") and "Fake" in e]:
+            raise SystemExit("self-test: G16 counted an impl inside a test module")
+        other = "crates/linux/src/tree/other.rs"
+        both = {"crates/linux/src/tree/mod.rs": "mod adapter;\nmod leak;\nmod other;\n"}
+        one_impl = "trait Dup {}\nstruct X;\nimpl Dup for X {}\n"
+        build({**both, solo: one_impl, other: one_impl})
+        merged = [e for e in check(tmp) if e.startswith("G16:") and "Dup" in e]
+        if len(merged) != 2:
+            raise SystemExit("self-test: G16 merged two same-named traits of different modules into one count")
+        build({**both, solo: "pub trait Dup {}\nstruct X;\nimpl Dup for X {}\n", other: "struct Y;\nimpl crate::tree::leak::Dup for Y {}\n"})
+        if [e for e in check(tmp) if e.startswith("G16:") and "Dup" in e]:
+            raise SystemExit("self-test: G16 missed an impl that names its trait by module path")
+        SINGLE_IMPL_TRAIT_ALLOWLIST = {f"{solo}::Solo"}
+        build({**DECLARE_LEAK, solo: "trait Solo {}\nstruct X;\nimpl Solo for X {}\n"})
+        if [e for e in check(tmp) if e.startswith("G16:")]:
+            raise SystemExit("self-test: G16 fired for an allow-listed trait")
+        build({**DECLARE_LEAK, solo: two_impls.replace("Pair", "Solo")})
+        if not [e for e in check(tmp) if e.startswith("G16:") and "no longer" in e]:
+            raise SystemExit("self-test: a stale SINGLE_IMPL_TRAIT_ALLOWLIST entry was not reported")
+        SINGLE_IMPL_TRAIT_ALLOWLIST = set()
+        forward = "fn go(a: u32, b: u32) -> u32 { inner(a, b) }\n"
+        home = "crates/linux/src/actions/adapter.rs"
+        build({home: CLEAN[home] + forward})
+        if [e for e in check(tmp) if e.startswith("G17:")]:
+            raise SystemExit("self-test: G17 fired inside a capability home")
+        for text in ("fn go(a: u32, b: u32) -> u32 { inner(b, a) }\n", "fn go(a: u32) -> u32 { inner(a + 1) }\n",
+                     "fn go(a: u32) -> u32 { let x = a; inner(x) }\n", "fn go() -> u32 { inner() }\n",
+                     "struct W(u32);\nfn go(a: u32) -> W { W(a) }\n",
+                     "struct S;\nimpl Tr for S { fn go(&self, a: u32) -> u32 { inner(a) } }\n"):
+            build({**DECLARE_LEAK, solo: text})
+            if [e for e in check(tmp) if e.startswith("G17:")]:
+                raise SystemExit(f"self-test: G17 fired for a non-forwarding shape: {text.strip()}")
+        PASSTHROUGH_ALLOWLIST = {f"{solo}::go"}
+        build({**DECLARE_LEAK, solo: forward})
+        if [e for e in check(tmp) if e.startswith("G17:")]:
+            raise SystemExit("self-test: G17 fired for an allow-listed fn")
+        build({})
+        if not [e for e in check(tmp) if e.startswith("G17:") and "no longer" in e]:
+            raise SystemExit("self-test: a stale PASSTHROUGH_ALLOWLIST entry was not reported")
+        PASSTHROUGH_ALLOWLIST = set()
+        build({"crates/core/src/tree/asset.py": "print(1)\n"})
+        if [e for e in check(tmp) if e.startswith("G18:")]:
+            raise SystemExit("self-test: G18 fired for a non-Rust file outside crates/linux/src")
+        def fires(rule, needle=""):
+            return [e for e in check(tmp) if e.startswith(rule + ":") and needle in e]
+
+        home = "crates/linux/src/input/home.rs"
+        declare_home = {"crates/linux/src/input/mod.rs": "mod adapter;\nmod home;\n"}
+        SESSION_ENV_ALLOWLIST = {home}
+        build({**declare_home, home: "fn f() { let _ = std::env::var(\"DISPLAY\"); }\n"})
+        if fires("G13"):
+            raise SystemExit("self-test: G13 fired for an allow-listed session read")
+        build({**declare_home, home: "fn f() { let _ = std::env::var(\"SWAYSOCK\"); let _ = std::env::var(\"DISPLAY\"); }\n"})
+        if not fires("G13", "SWAYSOCK"):
+            raise SystemExit("self-test: G13 did not fire for a compositor literal inside an allow-listed home")
+        SESSION_ENV_ALLOWLIST = set()
+        build({**DECLARE_INPUT_LEAK, "crates/linux/src/input/leak.rs": "#[cfg(test)]\nmod tests { fn f() { let _ = \"SWAYSOCK\"; let _ = \"DISPLAY\"; } }\n"})
+        if fires("G13"):
+            raise SystemExit("self-test: G13 fired for a literal inside a test module")
+        SESSION_ENV_ALLOWLIST = {home}
+        build({})
+        if not fires("G13", "no longer"):
+            raise SystemExit("self-test: a stale SESSION_ENV_ALLOWLIST entry was not reported")
+        SESSION_ENV_ALLOWLIST = set()
+        SESSION_BRANCH_ALLOWLIST = {home}
+        build({**declare_home, home: "enum Kind { X11, Wayland }\n"})
+        if fires("G14"):
+            raise SystemExit("self-test: G14 fired for an allow-listed home")
+        build({})
+        if not fires("G14", "no longer"):
+            raise SystemExit("self-test: a stale SESSION_BRANCH_ALLOWLIST entry was not reported")
+        SESSION_BRANCH_ALLOWLIST = set()
+        build({"crates/linux/src/input/mod.rs": "mod adapter;\n#[cfg(test)]\nmod fake;\n",
+               "crates/linux/src/input/fake.rs": "fn on_wayland() -> bool { true }\n"})
+        if fires("G14"):
+            raise SystemExit("self-test: G14 fired for an on_wayland fn in a #[cfg(test)]-declared file")
+        CONNECT_HOMES = {home: "self-test"}
+        build({**declare_home, home: "fn f() { let _ = x11rb::connect(None); }\n"})
+        if fires("G15"):
+            raise SystemExit("self-test: G15 fired for a connect inside a listed home")
+        CONNECT_HOMES = {}
+        leak = "crates/linux/src/tree/resolve/leak.rs"
+        declare_leak = {"crates/linux/src/tree/mod.rs": "mod adapter;\nmod resolve;\n",
+                        "crates/linux/src/tree/resolve/mod.rs": "mod leak;\n"}
+        for text in ("use crate::system::display::Thing;\n", "use crate::system::{x11, other};\n",
+                     "use crate::tree::placement::P;\n", "fn f() { crate::system::window::go(); }\n"):
+            build({**declare_leak, leak: text})
+            if not fires("G15", "resolve tree"):
+                raise SystemExit(f"self-test: G15 resolve import ban did not fire for {text.strip()}")
+        build({**declare_leak, leak: "use crate::tree::resolve::Other;\nuse crate::system::context::C;\n"})
+        if fires("G15"):
+            raise SystemExit("self-test: G15 resolve import ban fired for an allowed import")
+        LINUX_RUNTIME_FILE_BUDGET += 1
+        build({})
+        if not [e for e in check(tmp) if e.startswith("G19:") and "lower the budget to" in e]:
+            raise SystemExit("self-test: a stale linux file budget was not reported")
+        LINUX_RUNTIME_FILE_BUDGET -= 1
+        LINUX_RUNTIME_LINE_BUDGET += 1
+        if not [e for e in check(tmp) if e.startswith("G19:") and "lower the budget to" in e]:
+            raise SystemExit("self-test: a stale linux line budget was not reported")
+        LINUX_RUNTIME_LINE_BUDGET -= 1
         CORE_OS_ALLOWLIST = {"tree/node.rs"}
         build({})
         if not [e for e in check(tmp) if e.startswith("G5:") and "no longer" in e]:
@@ -697,10 +1399,54 @@ def self_test():
         build({})
         if not [e for e in check(tmp) if e.startswith("G12:") and "no longer opens a socket" in e]:
             raise SystemExit("self-test: a stale PROVIDERS_SOCKET_ALLOWLIST entry was not reported")
+        build({"crates/linux/src/system/mod.rs": "mod adapter;\nmod process;\n",
+               "crates/linux/src/system/process/mod.rs": "mod bounded_command;\n",
+               "crates/linux/src/system/process/bounded_command.rs": "fn f() { unsafe { libc::kill(-1, 9); } }\n"})
+        if fires("G20"):
+            raise SystemExit("self-test: G20 fired inside an allowed process-control home")
+        build({"crates/linux/src/system/mod.rs": "mod adapter;\nmod window;\n",
+               "crates/linux/src/system/window/mod.rs": "mod window_op;\n",
+               "crates/linux/src/system/window/window_op.rs": "fn f() { write_window(caps, 1); }\n"})
+        if fires("G21"):
+            raise SystemExit("self-test: G21 fired inside the surface-read transaction")
+        build({**SUPPORT["G22"],
+               "crates/linux/src/input/deliver.rs":
+               "fn mouse_event() { consent_surface::refuse_at(); }\nfn drag() { consent_surface::refuse_at(); }\n"})
+        if fires("G22"):
+            raise SystemExit("self-test: G22 fired for a delivery plan that refuses consent surfaces")
+        build({**SUPPORT["G22"],
+               "crates/linux/src/input/clipboard/owner/owner_data_control.rs":
+               "fn f() { loop { if write_bounded(fd, &bytes) { break; } } }\n"})
+        if fires("G22"):
+            raise SystemExit("self-test: G22 fired for a spawn-free bounded owner write")
+        build({**SUPPORT["G22"],
+               "crates/linux/src/system/focus/key_dispatch.rs":
+               "fn f() { consent_surface::refuse_consent_surface(pid, deadline); }\n"})
+        if fires("G22"):
+            raise SystemExit("self-test: G22 fired for a key dispatch that refuses consent surfaces")
+        build({"crates/linux/src/tree/temp_tests.rs":
+               'fn f() { let d = std::env::temp_dir().join("x"); DirBuilder::new().mode(0o700).create(&d).unwrap(); }\n'})
+        if fires("G23"):
+            raise SystemExit("self-test: G23 fired for an atomically created 0700 directory")
+        build({"crates/core/src/refs/resolve_saved_ref.rs":
+               "use x::FullPredicate;\nfn resolve_saved_ref_landing() {\n"
+               "    match go(e) {\n"
+               "        Err(error) if is_dead_element_token(&error) => {\n"
+               "            if FullPredicate::of_entry(entry).mask() == 0 { return Err(error); }\n"
+               "            resolve_by_proof(adapter, &tokenless, deadline, lease)\n"
+               "        }\n"
+               "        Err(error) => Err(error),\n"
+               "    }\n}\n"})
+        if fires("G24"):
+            raise SystemExit("self-test: G24 fired for a dead-token arm that checks FullPredicate")
+
     finally:
+        SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST = saved_shape
         CORE_OS_ALLOWLIST = saved
         LISTENER_ALLOWLIST = saved_listeners
         PROVIDERS_SOCKET_ALLOWLIST = saved_provider_sockets
+        LINUX_RUNTIME_FILE_BUDGET, LINUX_RUNTIME_LINE_BUDGET = saved_budgets
+        SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES, G15_RESOLVE_IMPORT_BAN = saved_session
         shutil.rmtree(tmp, ignore_errors=True)
 
 

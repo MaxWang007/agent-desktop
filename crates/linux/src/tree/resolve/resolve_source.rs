@@ -3,24 +3,20 @@ use agent_desktop_core::{
 };
 use zbus::Connection;
 
-use super::path_descent::Levels;
+use super::path_descent::{Levels, read_level};
 use super::resolve_anchor::resolve_anchor_from;
-use super::resolve_errors::{settle_gone, stopped_app};
+use super::resolve_errors::{settle_gone, stopped_app, unanswered};
 use super::resolve_gate::stored_window;
 use crate::system::{SharedBus, owner_process_id, process::process_facts, shell, within};
 use crate::tree::menu::menu_resolve::resolve_menu;
-use crate::tree::observe::node_evidence::read_evidence_placed;
-use crate::tree::properties::liveness::Liveness;
+use crate::tree::observe::node_evidence::read_evidence;
+use crate::tree::properties::absence::{Liveness, reads_as_destroyed, role_shows_gone};
+use crate::tree::properties::field::ReadPurpose;
 use crate::tree::properties::node_read::read_node_for;
-use crate::tree::properties::read_purpose::ReadPurpose;
 use crate::tree::resolve::{Source, resolve};
 use crate::tree::walk::level::Level;
 use crate::tree::walk::walker::walk_tree;
 use crate::tree::{AtspiElement, WalkLimits};
-
-fn unanswered() -> AdapterError {
-    AdapterError::timeout("The accessible object did not answer in time")
-}
 
 /// Reads a resolution from the shared accessibility connection, every call
 /// racing the caller's deadline.
@@ -33,7 +29,6 @@ pub(crate) struct BusSource<'a> {
 
 impl<'a> BusSource<'a> {
     pub(crate) fn open(bus: &'a SharedBus, deadline: Deadline) -> Result<Self, AdapterError> {
-        crate::system::display::display_server::require(deadline)?;
         let connection = bus.get(deadline)?.inner().clone();
         Ok(Self {
             bus,
@@ -44,9 +39,28 @@ impl<'a> BusSource<'a> {
     }
 }
 
+pub(crate) fn server_guid(connection: &Connection) -> Result<String, AdapterError> {
+    Ok(connection.server_guid().to_string())
+}
+
+pub(crate) fn identity_evidence(
+    connection: &Connection,
+    element: &AtspiElement,
+    deadline: Deadline,
+) -> Result<LocatorEvidence, AdapterError> {
+    let read = within(
+        deadline,
+        read_evidence(connection, element, ReadPurpose::Identity),
+    )?;
+    match read.liveness {
+        Liveness::TimedOut => Err(unanswered()),
+        _ => Ok(read.evidence),
+    }
+}
+
 impl Source for BusSource<'_> {
     fn bus_guid(&mut self) -> Result<String, AdapterError> {
-        Ok(self.connection.server_guid().to_string())
+        server_guid(&self.connection)
     }
 
     fn verify_window(&mut self, entry: &RefEntry) -> Result<AtspiElement, AdapterError> {
@@ -55,7 +69,7 @@ impl Source for BusSource<'_> {
         let frame = window.frame();
         if shell::is_shell_element(&frame) {
             if let Some(id) = entry.source.source_window_id.as_deref() {
-                shell::window_gate::verify(self.bus, id, self.deadline)?;
+                shell::hit::verify(self.bus, id, self.deadline)?;
             }
         }
         let connection = &self.connection;
@@ -122,24 +136,32 @@ impl Source for BusSource<'_> {
         element: &AtspiElement,
         toward: Option<usize>,
     ) -> Result<Level<AtspiElement>, AdapterError> {
-        match self.levels.as_mut() {
-            Some(levels) => levels.read(element, toward),
-            None => Err(AdapterError::internal(
-                "A level was read before the window was opened",
-            )),
-        }
+        read_level(
+            self.levels.as_mut(),
+            element,
+            toward,
+            "A level was read before the window was opened",
+        )
     }
 
     fn evidence(&mut self, element: &AtspiElement) -> Result<LocatorEvidence, AdapterError> {
+        identity_evidence(&self.connection, element, self.deadline)
+    }
+
+    fn role_shows_gone(&mut self, element: &AtspiElement) -> bool {
         let connection = &self.connection;
-        let read = within(
-            self.deadline,
-            read_evidence_placed(self.bus, connection, element, self.deadline),
-        )?;
-        match read.liveness {
-            Liveness::TimedOut => Err(unanswered()),
-            _ => Ok(read.evidence),
-        }
+        within(self.deadline, async {
+            Ok(role_shows_gone(connection, element).await)
+        })
+        .unwrap_or(false)
+    }
+
+    fn reads_as_destroyed(&mut self, element: &AtspiElement) -> bool {
+        let connection = &self.connection;
+        within(self.deadline, async {
+            Ok(reads_as_destroyed(connection, element).await)
+        })
+        .unwrap_or(false)
     }
 
     fn stopped_app(&mut self, pid: u32) -> Option<String> {

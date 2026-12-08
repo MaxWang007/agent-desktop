@@ -1,151 +1,125 @@
-//! Which headless actions take the foreground on Mutter. Opening a GTK 4
-//! popover, drop down or menu button that offers no `Selection` interface
-//! moves the keyboard into the popup (L-W0-12); `ShowMenu` opens a menu over
-//! the user's window; a GTK 4 or Qt control that opens a dialog activates it
-//! (wave0 C3); `Component.GrabFocus` raises and activates a GTK 3 window
-//! (L-W0-17), so focusing an element takes the foreground on every toolkit
-//! here. GTK 3 popover toggles and dialog openers stay below the user's
-//! window (L-W0-13, C3) and are not refused. Core denies a request whose policy
-//! forbids that foreground before it checks anything else.
+//! What the foreground did during a headless action, read from the front
+//! before and after it. A front that could not be read is `Unobservable`.
 
-use agent_desktop_core::{
-    Action, ActionRequest, AdapterError, Deadline, DeclaredEffect, Effect, NativeHandle,
-};
+use std::time::{Duration, Instant};
 
-use super::context::Target;
-use super::select::advertises_selection;
-use super::select::select_popup::{displayed_value, value_already_shown};
-use crate::system::SharedBus;
-use crate::tree::atspi_element;
-use crate::tree::capabilities::action_read::{NodeView, read_node_view};
-use crate::tree::live_read::live_offscreen::toolkit_of;
-use crate::tree::properties::toolkit_trust::{ToolkitKind, kind};
-use crate::tree::vocabulary::state_bits::HAS_POPUP;
+use agent_desktop_core::{ActionResult, AdapterError, FrontView, InteractionPolicy};
+use serde_json::{Value, json};
 
-const SHOW_MENU: &str = "ShowMenu";
+const SETTLE: Duration = Duration::from_millis(200);
+const SETTLE_POLL: Duration = Duration::from_millis(10);
 
-/// The foreground effect of `request` on the element `handle` names. Only a
-/// policy that denies focus is read, because no other policy refuses it.
-pub(crate) fn foreground_effect(
-    bus: &SharedBus,
-    handle: &NativeHandle,
-    request: &ActionRequest,
-    deadline: Deadline,
-) -> Result<Option<DeclaredEffect>, AdapterError> {
-    let opens = matches!(
-        request.action,
-        Action::Click
-            | Action::RightClick
-            | Action::Toggle
-            | Action::Check
-            | Action::Uncheck
-            | Action::Expand
-            | Action::Select(_)
-    );
-    let Ok(element) = atspi_element(handle) else {
-        return Ok(None);
-    };
-    if request.policy.allow_focus_steal {
-        return Ok(None);
-    }
-    if matches!(request.action, Action::SetFocus) {
-        return Ok(Some(DeclaredEffect {
-            effect: Effect::FocusSteal,
-            kind: "focus",
-        }));
-    }
-    if !opens {
-        return Ok(None);
-    }
-    let view = read_node_view(bus, handle, deadline)?;
-    let toolkit = kind(&toolkit_of(bus, element, deadline));
-    let owner = || {
-        let ancestry = element.ancestry();
-        ancestry
-            .combo_owner()
-            .or_else(|| ancestry.button_parent())
-            .map(|owner| read_node_view(bus, &owner.into_native_handle(), deadline))
-            .transpose()
-    };
-    let target = Target {
-        bus,
-        handle,
-        element,
-        deadline,
-    };
-    Ok(takes_foreground(&request.action, &view, toolkit, owner)?
-        .filter(|_| !already_selected(&target, &request.action))
-        .map(|kind| DeclaredEffect {
-            effect: Effect::FocusSteal,
-            kind,
-        }))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Foreground {
+    NoExplicitActivation,
+    ObservedFrontPreserved,
+    IntrusionObserved,
+    Restored,
+    Unobservable,
 }
 
-/// A drop down that already shows the wanted choice is answered without
-/// opening anything, and `select_in_popup` opens one only when the policy lets
-/// it take the keyboard, so that select takes no foreground.
-fn already_selected(target: &Target<'_>, action: &Action) -> bool {
-    match action {
-        Action::Select(value) => value_already_shown(displayed_value(target), value),
-        _ => false,
+impl Foreground {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NoExplicitActivation => "no_explicit_activation",
+            Self::ObservedFrontPreserved => "observed_front_preserved",
+            Self::IntrusionObserved => "intrusion_observed",
+            Self::Restored => "restored",
+            Self::Unobservable => "unobservable",
+        }
     }
 }
 
-/// The toggle inside a drop down or a menu button carries no popup state of
-/// its own; `owner` reads the combo or button that holds it, only when the
-/// element itself does not already decide. A field the read could not answer
-/// counts as taking the foreground: unread evidence never proves an action
-/// safe. The answer is the reason it takes the foreground, `None` when it
-/// does not.
-fn takes_foreground(
-    action: &Action,
-    view: &NodeView,
-    toolkit: ToolkitKind,
-    owner: impl FnOnce() -> Result<Option<NodeView>, AdapterError>,
-) -> Result<Option<&'static str>, AdapterError> {
-    if view.action_names().is_none_or(shows_menu) {
-        return Ok(Some("shows_menu"));
-    }
-    if toolkit == ToolkitKind::Gtk3 {
-        return Ok(None);
-    }
-    if opens_dialog(action, view.resolved_name()) {
-        return Ok(Some("opens_dialog"));
-    }
-    if opens_popup_without_selection(view) {
-        return Ok(Some("opens_popup"));
-    }
-    Ok(owner()?
-        .is_some_and(|owner| opens_popup_without_selection(&owner))
-        .then_some("opens_popup"))
+fn front_of(view: &FrontView) -> (Option<&str>, Option<&str>) {
+    (
+        view.focused.as_ref().map(|window| window.id.as_str()),
+        view.top.as_ref().map(|window| window.id.as_str()),
+    )
 }
 
-fn shows_menu(names: &[String]) -> bool {
-    names
+pub(crate) fn judge(
+    before: Option<&FrontView>,
+    after: Option<&FrontView>,
+    settled: impl FnOnce() -> Option<FrontView>,
+    gave_back: impl FnOnce() -> bool,
+) -> Foreground {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Foreground::Unobservable;
+    };
+    if front_of(before) != front_of(after) {
+        return match settled() {
+            Some(view) if front_of(&view) == front_of(before) && gave_back() => {
+                Foreground::Restored
+            }
+            Some(_) => Foreground::IntrusionObserved,
+            None => Foreground::Unobservable,
+        };
+    }
+    if gave_back() {
+        return Foreground::Restored;
+    }
+    if after
+        .windows
         .iter()
-        .any(|name| name.eq_ignore_ascii_case(SHOW_MENU))
+        .all(|window| before.windows.contains(window))
+    {
+        Foreground::NoExplicitActivation
+    } else {
+        Foreground::ObservedFrontPreserved
+    }
 }
 
-/// Owner-judgment rule: a label that ends in an ellipsis is the convention
-/// GTK and Qt applications share for a control that opens a dialog. It is a
-/// predictor, not a proof; nothing in AT-SPI says a control opens a window.
-fn opens_dialog(action: &Action, name: Option<Option<String>>) -> bool {
-    let activates = matches!(
-        action,
-        Action::Click | Action::Toggle | Action::Check | Action::Uncheck
+fn settle(
+    read: &impl Fn() -> Result<FrontView, AdapterError>,
+    before: &FrontView,
+) -> Option<FrontView> {
+    let end = Instant::now() + SETTLE;
+    loop {
+        let view = read().ok()?;
+        if front_of(&view) == front_of(before) || Instant::now() >= end {
+            return Some(view);
+        }
+        std::thread::sleep(SETTLE_POLL);
+    }
+}
+
+fn note(details: &mut Option<Value>, state: Foreground) {
+    if let Some(object) = details.get_or_insert_with(|| json!({})).as_object_mut() {
+        object.insert("foreground".into(), json!(state.name()));
+    }
+}
+
+pub(crate) fn observed(
+    policy: InteractionPolicy,
+    read: impl Fn() -> Result<FrontView, AdapterError>,
+    give_backs: impl Fn() -> u64,
+    run: impl FnOnce() -> Result<ActionResult, AdapterError>,
+) -> Result<ActionResult, AdapterError> {
+    if policy.allow_focus_steal {
+        return run();
+    }
+    let before = read().ok();
+    let given_before = give_backs();
+    let outcome = run();
+    let after = read().ok();
+    let state = judge(
+        before.as_ref(),
+        after.as_ref(),
+        || settle(&read, before.as_ref()?),
+        || give_backs() > given_before,
     );
-    activates
-        && name.is_none_or(|name| {
-            name.as_deref()
-                .map(str::trim_end)
-                .is_some_and(|name| name.ends_with('…') || name.ends_with("..."))
-        })
-}
-
-fn opens_popup_without_selection(view: &NodeView) -> bool {
-    view.state(HAS_POPUP) != Some(false) && !advertises_selection(view)
+    match outcome {
+        Ok(mut result) => {
+            note(&mut result.details, state);
+            Ok(result)
+        }
+        Err(mut error) => {
+            note(&mut error.details, state);
+            Err(error)
+        }
+    }
 }
 
 #[cfg(test)]
-#[path = "foreground_tests.rs"]
+#[path = "foreground_outcome_tests.rs"]
 mod tests;

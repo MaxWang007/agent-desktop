@@ -5,7 +5,7 @@ use std::time::Duration;
 use agent_desktop_core::{ErrorCode, acquire_unix_interaction_lease};
 
 use super::{CallEnv, run_journaled};
-use crate::input::x11::fake_sink::{FakeSink, deadline};
+use crate::input::x11::seam_log_tests::{Logged, deadline};
 
 #[test]
 fn session_lease_contender() {
@@ -56,6 +56,8 @@ fn a_timed_out_input_worker_keeps_other_processes_out_until_exit() {
             .expect("the interaction lock root resolves"),
     )
     .unwrap();
+    let logged = Logged::start();
+    let sink = logged.sink();
     let slot = Arc::default();
     let (started, ready) = channel();
     let (finish, wait) = channel();
@@ -63,13 +65,13 @@ fn a_timed_out_input_worker_keeps_other_processes_out_until_exit() {
         move || {
             started.send(()).unwrap();
             wait.recv().unwrap();
-            Ok(FakeSink::new())
+            Ok(sink)
         },
         Vec::new(),
         &mut || Ok(()),
         CallEnv {
             deadline: deadline(0),
-            journal: None,
+            journal_root: None,
             slot: Arc::clone(&slot),
             release_on_signal: false,
             lease: Some(&lease),

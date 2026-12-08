@@ -1,31 +1,25 @@
 use agent_desktop_core::{AdapterError, Deadline, NativeHandle, tree::state};
 use zbus::Connection;
 
+use super::capability_rules::confirmed;
 use crate::actions::write::mutation::Corroboration;
 use crate::system::{ACCESSIBLE_INTERFACE, SharedBus, within};
-use crate::tree::live_read::{read_live, with_reader};
+use crate::tree::live_read::read_live;
+use crate::tree::live_read::reader_scope::with_reader;
 use crate::tree::observe::node_evidence::NodeEvidence;
-use crate::tree::observe::observation::Observation;
+use crate::tree::observe::node_evidence::Observation;
+use crate::tree::properties::absence::Failure;
 use crate::tree::properties::absence::failure;
-use crate::tree::properties::failure::Failure;
+use crate::tree::properties::field::ReadPurpose;
 use crate::tree::properties::node_read::call;
-use crate::tree::properties::read_purpose::ReadPurpose;
 use crate::tree::vocabulary::role_numbers::PASSWORD_TEXT;
-use crate::tree::vocabulary::state_bits::{CHECKED, EXPANDED, PRESSED, SELECTED, StateBits};
+use crate::tree::vocabulary::states::{CHECKED, EXPANDED, PRESSED, SELECTED};
 use crate::tree::{AtspiElement, Field, LabelOutcome};
 
 /// One node read for an action, shared by a write and its read-back.
 #[derive(Debug, Clone)]
 pub(crate) struct NodeView {
     node: NodeEvidence,
-}
-
-fn confirmed(field: &Field<Vec<String>>) -> Option<&[String]> {
-    match field {
-        Field::Present(list) => Some(list),
-        Field::Absent => Some(&[]),
-        Field::Failed(_) => None,
-    }
 }
 
 fn text_of(field: &Field<String>) -> Option<Option<String>> {
@@ -52,8 +46,8 @@ impl NodeView {
             .node
             .traits
             .states
-            .present()
-            .map(|words| StateBits::new(words).has(bit))
+            .state_bits()
+            .map(|bits| bits.has(bit))
     }
 
     pub(crate) fn tokens(&self) -> Option<&[String]> {
@@ -66,6 +60,10 @@ impl NodeView {
 
     pub(crate) fn action_names(&self) -> Option<&[String]> {
         confirmed(&self.node.read.node.actions)
+    }
+
+    pub(crate) fn is_toggle_container(&self) -> bool {
+        super::inner_toggle::is_container(self.role(), &self.node.read.node.actions)
     }
 
     pub(crate) fn name(&self) -> Option<&str> {
@@ -149,7 +147,7 @@ pub(crate) fn read_node_view(
     deadline: Deadline,
 ) -> Result<NodeView, AdapterError> {
     with_reader(
-        bus,
+        (bus, None),
         handle,
         deadline,
         ReadPurpose::Element,

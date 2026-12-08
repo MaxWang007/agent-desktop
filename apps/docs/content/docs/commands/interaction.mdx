@@ -294,7 +294,7 @@ Flips a checkbox or switch. Prefer [`check`](#check) and [`uncheck`](#uncheck), 
 agent-desktop toggle <REF> [--timeout-ms MS]
 ```
 
-The readback requires the checked state to have changed, and `post_state.states` shows the result. An unreadable or indeterminate state returns `ACTION_FAILED`, and a role that cannot be checked returns `ACTION_NOT_SUPPORTED`.
+The readback requires the checked state to have changed, and `post_state.states` shows the result. An unreadable or indeterminate state returns `ACTION_FAILED`, and a role that cannot be checked returns `ACTION_NOT_SUPPORTED`. On Linux, a checkbox with no accessibility action, such as a GTK4 check button, changes only by a pointer click: with `--headed` on X11 the click is sent and the state read back, and a headless request returns `POLICY_DENIED` with `details.kind: pointer_required` and sends nothing.
 
 ## check
 

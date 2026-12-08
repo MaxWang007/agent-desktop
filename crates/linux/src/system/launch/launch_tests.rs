@@ -14,7 +14,7 @@ fn owner() -> Running {
     Running {
         executable: None,
         pid: 4_000_000,
-        instance: "boot:9".to_owned(),
+        instance: "0123456789abcdef0123456789abcdef:9".to_owned(),
         name: "tool".to_owned(),
     }
 }
@@ -25,7 +25,7 @@ fn window() -> WindowInfo {
         title: "Tool".to_owned(),
         app: "tool".to_owned(),
         pid: ProcessId::new(4_000_000),
-        process_instance: Some("boot:9".to_owned()),
+        process_instance: Some("0123456789abcdef0123456789abcdef:9".to_owned()),
         bounds: None,
         state: Default::default(),
     }
@@ -55,7 +55,7 @@ fn an_expired_baseline_deadline_prevents_spawning() {
         bus: &bus,
         id: "true",
         options: &options,
-        lease: Some(lease),
+        lease,
         deadline: Deadline::after(0).unwrap(),
     };
     let error = launch
@@ -67,28 +67,6 @@ fn an_expired_baseline_deadline_prevents_spawning() {
 
 fn kill(spawned: &Spawned) {
     let _ = Command::new("kill").arg(spawned.pid.to_string()).status();
-}
-
-#[test]
-fn a_bad_argument_environment_or_directory_is_invalid_before_any_spawn() {
-    let nul = LaunchOptions {
-        args: vec!["a\0b".to_owned()],
-        ..options()
-    };
-    let env = |key: &str, value: &str| LaunchOptions {
-        env: BTreeMap::from([(key.to_owned(), value.to_owned())]),
-        ..options()
-    };
-    let missing = LaunchOptions {
-        cwd: Some(PathBuf::from("/nonexistent/dir")),
-        ..options()
-    };
-    for bad in [nul, env("", "v"), env("A=B", "v"), env("A", "v\0"), missing] {
-        let error = validate(&bad).expect_err("invalid");
-        assert_eq!(error.code, ErrorCode::InvalidArgs);
-        assert_eq!(error.disposition, DeliverySemantics::not_delivered());
-    }
-    assert!(validate(&env("FINE", "1")).is_ok());
 }
 
 #[test]
@@ -123,12 +101,8 @@ struct Report {
 
 impl Report {
     fn of(launch: &LaunchOptions) -> Self {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "launch-report-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let directory =
+            crate::system::test_support::scratch_dir::ScratchDir::new("launch-report").into_path();
         std::fs::create_dir_all(&directory).expect("report directory");
         let directory_argument = directory.to_string_lossy().into_owned();
         let plan = plan_of(&["/bin/sh", "-c", REPORTER, "sh", &directory_argument]);

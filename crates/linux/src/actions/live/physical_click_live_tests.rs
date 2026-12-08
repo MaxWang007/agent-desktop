@@ -1,6 +1,5 @@
 use super::live_bench::Bench;
 use super::live_scroll_tests::read;
-use super::physical_receiver_world::ReceiverWorld;
 use crate::tree::test_support::live_launch::{Launched, nonce};
 use agent_desktop_core::{
     Action, ActionRequest, Deadline, DeliverySemantics, HitTestResult, ObservationOps, Point,
@@ -263,13 +262,9 @@ fn a_motion_triggered_cover_is_rechecked_before_the_first_button() {
                     .expect("the app acknowledged its motion-triggered cover");
             }
         };
-        let world = ReceiverWorld::new(
-            crate::input::physical::target_world::LiveWorld {
-                bus: bench.adapter().bus(),
-                lease: &lease,
-            },
-            &await_cover,
-        );
+        let world =
+            crate::input::physical::target_world::LiveWorld::new(bench.adapter().bus(), &lease)
+                .before_each_check(&await_cover);
         let error = click_steps(
             &world,
             element,
@@ -292,7 +287,7 @@ fn a_motion_triggered_cover_is_rechecked_before_the_first_button() {
                 .is_some()
         );
         click_steps(
-            &world.live,
+            &world,
             element,
             ClickSpec::left(1, None),
             InteractionPolicy::headed(),

@@ -1,14 +1,14 @@
 use agent_desktop_core::DeliveryOutcome;
 
 use super::{close_verbs, deepest_open_owner, is_open_owner, popup_open, popup_outcome};
-use crate::actions::action_call::resolve_verb;
+use crate::actions::call::resolve_verb;
 use crate::actions::write::mutation::WriteReply;
 use crate::tree::properties::toolkit_trust::ToolkitKind;
 use crate::tree::test_support::helpers::{read_of, words};
 use crate::tree::vocabulary::role_numbers::{
     COMBO_BOX, DOCUMENT_WEB, FRAME, MENU, PUSH_BUTTON, PUSH_BUTTON_MENU, TABLE_CELL, TOGGLE_BUTTON,
 };
-use crate::tree::vocabulary::state_bits::{EXPANDED, HAS_POPUP, SHOWING};
+use crate::tree::vocabulary::states::{EXPANDED, HAS_POPUP, SHOWING};
 use crate::tree::{Field, ObservedRead, WalkedNode};
 
 fn node(

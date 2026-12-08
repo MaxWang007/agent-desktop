@@ -1,15 +1,12 @@
-use crate::system::launch::launch_search::Search;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-
-use agent_desktop_core::{AdapterError, DeliverySemantics, ErrorCode};
-
 use super::desktop_entry::{DesktopEntry, parse};
 use super::desktop_exec::{ExecContext, expand, program_word};
-use super::desktop_lookup::{find, is_trusted};
+use super::desktop_lookup::{absolute_dirs, current_dirs, find, is_trusted};
 use crate::system::app::app_alias::AliasIndex;
 use crate::system::app::app_name::aliases_of_identity;
 use crate::system::process::executable_identity::ExecutableIdentity;
+use agent_desktop_core::{AdapterError, DeliverySemantics, ErrorCode};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 /// The program to run, its arguments and the facts attach decisions read.
 /// `aliases` are the desktop entry names and ids that name the resolved
@@ -269,6 +266,22 @@ pub(crate) fn resolve(
             ids.join(", ")
         ))
         .with_disposition(DeliverySemantics::not_delivered())),
+    }
+}
+
+/// The directories an identifier is looked up in.
+pub(crate) struct Search {
+    pub(crate) data_dirs: Vec<PathBuf>,
+    pub(crate) path_dirs: Vec<PathBuf>,
+}
+
+impl Search {
+    pub(crate) fn from_env() -> Self {
+        let path = std::env::var("PATH").unwrap_or_default();
+        Self {
+            data_dirs: current_dirs(),
+            path_dirs: absolute_dirs(&path).collect(),
+        }
     }
 }
 

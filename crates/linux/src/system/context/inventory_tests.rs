@@ -3,9 +3,9 @@ use serde_json::json;
 
 use super::*;
 use crate::system::process::process_facts::ProcessFacts;
-use crate::system::process::toolkit_id::ToolkitId;
 use crate::system::registry::registry_app::assemble;
 use crate::tree::AtspiElement;
+use crate::tree::properties::toolkit_id::ToolkitId;
 
 fn app(pid: u32, name: &str, aliases: &[&str]) -> RegistryApp {
     let mut app = assemble(
@@ -14,7 +14,7 @@ fn app(pid: u32, name: &str, aliases: &[&str]) -> RegistryApp {
             executable: None,
             comm: name.into(),
             exe_basename: Some(name.into()),
-            instance: format!("boot:{pid}"),
+            instance: format!("0123456789abcdef0123456789abcdef:{pid}"),
         },
         Some(Some(name.into())),
         ToolkitId::default(),
@@ -59,8 +59,8 @@ fn one_inventory_preserves_substring_alias_union_instances_and_incomplete_eviden
             .map(|app| (app.pid.get(), app.process_instance.as_deref()))
             .collect::<Vec<_>>(),
         [
-            (1, Some("boot:1")),
-            (2, Some("boot:2")),
+            (1, Some("0123456789abcdef0123456789abcdef:1")),
+            (2, Some("0123456789abcdef0123456789abcdef:2")),
             (2, Some("boot:replacement"))
         ]
     );

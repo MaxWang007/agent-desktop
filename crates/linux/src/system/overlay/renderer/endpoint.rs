@@ -21,8 +21,15 @@ use serde_json::{Value, json};
 const LOGIN_RUNTIME_ROOT: &str = "/run/user";
 const MAX_SOCKET_PATH: usize = 107;
 const MAX_LINE_BYTES: usize = 64 * 1024;
-/// The one method the renderer serves.
+/// The method that plays a cursor overlay control.
 pub(crate) const DRAW_METHOD: &str = "draw";
+/// The method a capture sends before the grab: every window of the renderer
+/// is unmapped until the release or the bound, whichever comes first.
+pub(crate) const HOLD_METHOD: &str = "capture_hold";
+/// The longest a hold may last, whatever bound the peer names.
+pub(crate) const HOLD_CAP: Duration = Duration::from_secs(10);
+/// The method a capture sends after the grab.
+pub(crate) const RELEASE_METHOD: &str = "capture_release";
 const DIRECTORY_MODE: u32 = 0o700;
 const SOCKET_MODE: u32 = 0o600;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -43,10 +50,11 @@ fn fnv64(parts: &[&[u8]]) -> u64 {
         })
 }
 
-/// Whether `dir` is a directory this user owns that no other user can enter,
-/// which is what a runtime directory the renderer trusts has to be.
-fn private_directory(dir: &Path, uid: u32) -> bool {
-    fs::metadata(dir).is_ok_and(|metadata| {
+/// Whether `dir` is a directory, not a symlink to one, that `uid` owns and no
+/// other user can enter, which is what a runtime directory this tool trusts
+/// has to be.
+pub(crate) fn private_directory(dir: &Path, uid: u32) -> bool {
+    fs::symlink_metadata(dir).is_ok_and(|metadata| {
         metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o077 == 0
     })
 }
@@ -214,23 +222,59 @@ pub(crate) fn draw_request(control: &CursorOverlayControl) -> Result<Value, serd
     Ok(json!({"method": DRAW_METHOD, "control": serde_json::to_value(control)?}))
 }
 
-/// The control inside a request, or why the renderer refuses it. Any method
-/// but `draw` is refused, and so is any field besides `method` and `control`.
-pub(crate) fn parse_request(request: Value) -> Result<CursorOverlayControl, String> {
+/// What a peer asked of the renderer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Request {
+    Draw(Box<CursorOverlayControl>),
+    Hold { bound: Duration },
+    Release,
+}
+
+/// The request that holds every overlay window unmapped for at most `bound`.
+pub(crate) fn hold_request(bound: Duration) -> Value {
+    json!({"method": HOLD_METHOD, "bound_ms": u64::try_from(bound.as_millis()).unwrap_or(u64::MAX)})
+}
+
+pub(crate) fn release_request() -> Value {
+    json!({"method": RELEASE_METHOD})
+}
+
+/// The request in a message, or why the renderer refuses it. Any method but
+/// the three it serves is refused, and so is any field besides the ones the
+/// method names.
+pub(crate) fn parse_request(request: Value) -> Result<Request, String> {
     let Value::Object(mut fields) = request else {
         return Err("the request is not an object".to_owned());
     };
-    match fields.remove("method") {
-        Some(Value::String(method)) if method == DRAW_METHOD => {}
-        _ => return Err("unknown method; the renderer only draws".to_owned()),
-    }
-    let control = fields
-        .remove("control")
-        .ok_or("the request has no control")?;
+    let method = match fields.remove("method") {
+        Some(Value::String(method)) => method,
+        _ => return Err("unknown method; the renderer only draws and holds".to_owned()),
+    };
+    let parsed = match method.as_str() {
+        DRAW_METHOD => {
+            let control = fields
+                .remove("control")
+                .ok_or("the request has no control")?;
+            Request::Draw(Box::new(
+                serde_json::from_value(control).map_err(|fault| fault.to_string())?,
+            ))
+        }
+        HOLD_METHOD => {
+            let bound = fields
+                .remove("bound_ms")
+                .and_then(|bound| bound.as_u64())
+                .ok_or("the hold has no bound")?;
+            Request::Hold {
+                bound: Duration::from_millis(bound),
+            }
+        }
+        RELEASE_METHOD => Request::Release,
+        _ => return Err("unknown method; the renderer only draws and holds".to_owned()),
+    };
     if !fields.is_empty() {
         return Err("the request has fields the renderer does not know".to_owned());
     }
-    serde_json::from_value(control).map_err(|fault| fault.to_string())
+    Ok(parsed)
 }
 
 /// What a peer must be for the renderer to read its request: this user,

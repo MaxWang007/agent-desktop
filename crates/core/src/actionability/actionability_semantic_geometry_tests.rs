@@ -128,8 +128,6 @@ fn headed_and_physical_actions_still_require_geometry() {
         Action::DoubleClick,
         Action::TripleClick,
         Action::Hover,
-        Action::Clear,
-        Action::SetValue("x".into()),
         Action::Drag(crate::DragParams {
             from: crate::Point { x: 0.0, y: 0.0 },
             to: crate::Point { x: 1.0, y: 1.0 },
@@ -141,13 +139,24 @@ fn headed_and_physical_actions_still_require_geometry() {
         assert!(err.message.contains("visible (bounds are zero-sized)"));
         assert_eq!(err.disposition, crate::DeliverySemantics::not_delivered());
     }
-    let err = evaluate(
+    for action in [
+        Action::Clear,
+        Action::SetValue("x".into()),
+        Action::Toggle,
+        Action::Check,
+        Action::Uncheck,
+    ] {
+        let report = evaluate(&target, &adapter, ActionRequest::headed(action.clone()))
+            .unwrap_or_else(|error| panic!("{action:?} aims no pointer: {error:?}"));
+        assert!(report.actionable, "{action:?}");
+    }
+    let report = evaluate(
         &target,
         &adapter,
         ActionRequest::focus_fallback(Action::SetValue("x".into())),
     )
-    .unwrap_err();
-    assert!(err.message.contains("visible"));
+    .expect("a value write aims no pointer");
+    assert!(report.actionable);
 }
 
 #[test]

@@ -1,13 +1,5 @@
 use super::*;
-
-fn rect(x: i32, y: i32, width: i32, height: i32) -> Extents {
-    Extents {
-        x,
-        y,
-        width,
-        height,
-    }
-}
+use crate::tree::test_support::helpers::rect;
 
 fn caret(x: i32, y: i32, height: i32) -> Extents {
     rect(x, y, CARET_WIDTH, height)

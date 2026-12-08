@@ -7,7 +7,7 @@ fn app(pid: u32, name: &str) -> Running {
     Running {
         executable: keys(&[name]),
         pid,
-        instance: format!("boot:{pid}"),
+        instance: format!("0123456789abcdef0123456789abcdef:{pid}"),
         name: name.to_owned(),
     }
 }
@@ -33,7 +33,10 @@ fn killed(signal: i32) -> ExitStatus {
 fn a_new_process_instance_with_a_reused_pid_is_a_new_launch_owner() {
     let mut replacement = app(7, "tool");
     replacement.instance = "boot:replacement".into();
-    let before = HashSet::from([agent_desktop_core::ProcessIdentity::new(7, "boot:7")]);
+    let before = HashSet::from([agent_desktop_core::ProcessIdentity::new(
+        7,
+        "0123456789abcdef0123456789abcdef:7",
+    )]);
     let identity = keys(&["tool"]);
     let actual = step(&Sample {
         child_pid: 100,
@@ -155,7 +158,12 @@ fn launch_observation_selects_the_owner_or_reports_the_exact_failure() {
     for (index, (child, apps, before, wanted, settled, expected)) in cases.into_iter().enumerate() {
         let before = before
             .into_iter()
-            .map(|pid| agent_desktop_core::ProcessIdentity::new(pid, format!("boot:{pid}")))
+            .map(|pid| {
+                agent_desktop_core::ProcessIdentity::new(
+                    pid,
+                    format!("0123456789abcdef0123456789abcdef:{pid}"),
+                )
+            })
             .collect();
         let wanted = keys(&[wanted]);
         let actual = step(&Sample {
@@ -189,7 +197,7 @@ fn a_failure_names_the_status_and_marks_the_exact_crash_disposition() {
 fn a_launcher_that_exited_is_reported_under_the_name_the_caller_asked_for() {
     let child = std::process::Command::new("/bin/true").spawn().unwrap();
     let spawned = Spawned::new(child, "gnome-calculator");
-    let error = spawned.failure(exited(3));
+    let error = failed(exited(3), &spawned.identifier);
     assert!(
         error
             .message

@@ -27,6 +27,7 @@ fn judged(scene: Scene) -> (Result<DeliveryOutcome, AdapterError>, u32) {
             scene.reply
         },
         || scene.after,
+        || Ok(PointerFocus::NotApplicable),
     );
     (outcome, writes.get())
 }
@@ -134,4 +135,52 @@ fn focus_not_seen_on_the_first_read_is_not_re_read_into_a_match() {
 #[test]
 fn a_failed_second_read_leaves_focus_unproven() {
     assert_eq!(corroborated(Some(true), None), None);
+}
+
+fn by_pointer(
+    clicked: PointerFocus,
+) -> (Result<DeliveryOutcome, AdapterError>, std::cell::Cell<u32>) {
+    let clicks = Cell::new(0);
+    let outcome = judge_focus(
+        Some(false),
+        || Ok(WriteReply::Absent),
+        || panic!("no grab was accepted, so nothing is read back"),
+        || {
+            clicks.set(clicks.get() + 1);
+            Ok(clicked)
+        },
+    );
+    (outcome, clicks)
+}
+
+#[test]
+fn a_rejected_grab_followed_by_a_click_that_shows_focus_is_verified() {
+    let (outcome, clicks) = by_pointer(PointerFocus::Clicked(Some(true)));
+    assert_eq!(
+        outcome.expect("focused"),
+        DeliveryOutcome::Delivered(DeliveryObservation::Verified)
+    );
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_click_that_shows_no_focus_is_an_uncertain_refusal() {
+    for read in [Some(false), None] {
+        let (outcome, _) = by_pointer(PointerFocus::Clicked(read));
+        let error = outcome.expect_err("focus was not proven");
+        assert_eq!(error.code, ErrorCode::ActionFailed);
+        assert_eq!(error.disposition, DeliverySemantics::uncertain());
+        assert_eq!(error.details.expect("details")["pointer_click_sent"], true);
+    }
+}
+
+#[test]
+fn a_rejected_grab_with_no_pointer_route_keeps_the_not_delivered_refusal() {
+    let (outcome, _) = by_pointer(PointerFocus::NotApplicable);
+    let error = outcome.expect_err("rejected");
+    assert_eq!(error.disposition, DeliverySemantics::not_delivered());
+    assert_eq!(
+        error.details.expect("details")["cause"],
+        GRAB_FOCUS_REJECTED
+    );
 }

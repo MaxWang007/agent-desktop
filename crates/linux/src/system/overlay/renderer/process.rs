@@ -4,7 +4,7 @@
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use agent_desktop_core::{AdapterError, ErrorCode};
@@ -13,12 +13,13 @@ use super::endpoint::Endpoint;
 use super::lifecycle::{ServeEffect, ServeEvent, ServeState, step};
 use super::serve::Server;
 use super::stage::Stage;
-use crate::input::clipboard::owner::owner_spawn_spec::protect_lease_descriptor;
+use crate::input::clipboard::owner::owner_spawn_spec::{child_command, protect_lease_descriptor};
+use crate::system::display::session_capabilities::DISPLAY_VARIABLE;
 
 /// Marks a process started as the renderer. Its value is the protocol
 /// generation, so a renderer from another build of the wire refuses to run.
 const CHILD_MARKER: &str = "AGENT_DESKTOP_CURSOR_OVERLAY_CHILD";
-const GENERATION: &str = "x11-1";
+const GENERATION: &str = "x11-2";
 const CHILD_ARGUMENT: &str = "--cursor-overlay-child";
 const DISPLAY_ENV: &str = "AGENT_DESKTOP_CURSOR_OVERLAY_DISPLAY";
 const INHERITED: [&str; 6] = [
@@ -65,21 +66,12 @@ pub(crate) fn build_command(
     display: &str,
     parent_env: &dyn Fn(&str) -> Option<String>,
 ) -> Command {
-    let mut command = Command::new(image);
+    let mut command = child_command(image, &INHERITED, parent_env);
     command
         .arg(CHILD_ARGUMENT)
-        .env_clear()
-        .envs(
-            INHERITED
-                .into_iter()
-                .filter_map(|name| parent_env(name).map(|value| (name, value))),
-        )
-        .env("DISPLAY", display)
+        .env(DISPLAY_VARIABLE, display)
         .env(CHILD_MARKER, GENERATION)
-        .env(DISPLAY_ENV, display)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .env(DISPLAY_ENV, display);
     command
 }
 

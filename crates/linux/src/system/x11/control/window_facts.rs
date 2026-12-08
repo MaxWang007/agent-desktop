@@ -1,9 +1,10 @@
+use crate::system::display::session_capabilities::SessionCapabilities;
 use agent_desktop_core::{Deadline, ProcessIdentity};
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
 
-use crate::system::x11::control::ControlRead;
-use crate::system::x11::control::allowed_actions::AllowedActions;
-use crate::system::x11::control_display::{atoms, longs, open, property, route};
+use crate::system::x11::X11Read;
+use crate::system::x11::control::AllowedActions;
+use crate::system::x11::protocol::{atoms, longs, open, property, route};
 use crate::tree::Extents;
 
 const STATE_LONGS: u32 = 64;
@@ -34,12 +35,13 @@ pub(in crate::system::x11) fn decode_state(
 /// The client rectangle in root coordinates and the window manager state of
 /// `window`, read on a bounded thread.
 pub(crate) fn read_facts(
+    caps: &SessionCapabilities,
     window: u32,
     owner: &ProcessIdentity,
     deadline: Deadline,
-) -> ControlRead<WindowFacts> {
+) -> X11Read<WindowFacts> {
     let owner = owner.clone();
-    route(deadline, move |display| {
+    route(caps, deadline, move |display| {
         read_display(&display, window, &owner, deadline)
     })
 }
@@ -49,9 +51,9 @@ fn read_display(
     window: u32,
     owner: &ProcessIdentity,
     deadline: Deadline,
-) -> ControlRead<WindowFacts> {
+) -> X11Read<WindowFacts> {
     let Some((connection, root)) = open(display) else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
     let Some(names) = atoms(
         &connection,
@@ -68,7 +70,7 @@ fn read_display(
             b"_NET_WM_ACTION_RESIZE",
         ],
     ) else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
     let [
         check,
@@ -83,33 +85,33 @@ fn read_display(
         action_resize,
     ] = names.as_slice()
     else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
     let Some(manager) = property(&connection, root, *check, AtomEnum::WINDOW, 1) else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
     if manager.value.is_empty() {
-        return ControlRead::NoManager;
+        return X11Read::NoManager;
     }
-    super::control_owner::with_owner(
+    super::activate::OwnedWindow {
+        connection: &connection,
+        window,
+        pid_atom: *pid_atom,
         owner,
-        || super::control_grab::ServerGrab::acquire(&connection, deadline),
-        || crate::system::x11::control::pid_of(&connection, window, *pid_atom),
-        crate::system::process::liveness::identity,
-        || {
-            Ok(read_current(
-                &connection,
-                root,
-                window,
-                [*state, *hidden, *vertical, *horizontal],
-                (
-                    *allowed,
-                    [*action_horizontal, *action_vertical, *action_resize],
-                ),
-            ))
-        },
-    )
-    .unwrap_or(ControlRead::Unavailable)
+    }
+    .run(deadline, || {
+        Ok(read_current(
+            &connection,
+            root,
+            window,
+            [*state, *hidden, *vertical, *horizontal],
+            (
+                *allowed,
+                [*action_horizontal, *action_vertical, *action_resize],
+            ),
+        ))
+    })
+    .unwrap_or(X11Read::Unavailable)
 }
 
 fn read_current(
@@ -118,7 +120,7 @@ fn read_current(
     window: u32,
     names: [u32; 4],
     (allowed_list, allowed_atoms): (u32, [u32; 3]),
-) -> ControlRead<WindowFacts> {
+) -> X11Read<WindowFacts> {
     let [state, hidden, vertical, horizontal] = names;
     let pending = (
         connection.get_property(false, window, state, AtomEnum::ATOM, 0, STATE_LONGS),
@@ -127,7 +129,7 @@ fn read_current(
         connection.get_property(false, window, allowed_list, AtomEnum::ATOM, 0, STATE_LONGS),
     );
     let (Ok(state_cookie), Ok(origin_cookie), Ok(size_cookie), Ok(allowed_cookie)) = pending else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
     let (Ok(state_reply), Ok(origin), Ok(size), Ok(allowed_reply)) = (
         state_cookie.reply(),
@@ -135,7 +137,7 @@ fn read_current(
         size_cookie.reply(),
         allowed_cookie.reply(),
     ) else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
     let Some([is_hidden, is_vertical, is_horizontal]) = decode_state(
         state_reply.format,
@@ -143,9 +145,9 @@ fn read_current(
         state_reply.bytes_after,
         [hidden, vertical, horizontal],
     ) else {
-        return ControlRead::Unavailable;
+        return X11Read::Unavailable;
     };
-    ControlRead::Ready(WindowFacts {
+    X11Read::Ready(WindowFacts {
         client: Extents {
             x: i32::from(origin.dst_x),
             y: i32::from(origin.dst_y),

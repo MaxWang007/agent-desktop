@@ -1,8 +1,11 @@
-#[cfg(test)]
+pub(crate) mod atspi_seam;
+#[path = "atspi_seam_tests.rs"]
+mod atspi_seam_tests;
+
 pub(crate) mod grid_fake;
-#[cfg(test)]
 pub(crate) mod helpers;
-#[cfg(test)]
 pub(crate) mod live_launch;
-#[cfg(test)]
 pub(crate) mod live_process;
+#[path = "placement_seam_tests.rs"]
+mod placement_seam_tests;
+pub(crate) mod scripted_tree;

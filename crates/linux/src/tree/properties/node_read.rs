@@ -7,11 +7,12 @@ use zbus::export::serde::Serialize;
 use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedValue};
 use zbus::{Connection, Message};
 
+use super::absence::Liveness;
 use super::absence::gone_error;
-use super::grid_read::{GridRead, read_grid_facts};
+use super::cell_place::{GridRead, read_grid_facts};
+use super::field::ReadPurpose;
+use super::interface_reads::get_interfaces;
 use super::interface_reads::{read_actions, read_extents};
-use super::liveness::Liveness;
-use super::read_purpose::ReadPurpose;
 use crate::system::{ACCESSIBLE_INTERFACE, PROPERTIES_INTERFACE};
 use crate::tree::element::child_view::{ChildView, child_count_of, read_child_view};
 use crate::tree::{AtspiElement, ChildAddress, Field, NodeProperties, NodeTraits, RawNode};
@@ -20,7 +21,7 @@ pub(crate) const COMPONENT_INTERFACE: &str = "org.a11y.atspi.Component";
 pub(in crate::tree) const NAME: &str = "Name";
 const DESCRIPTION: &str = "Description";
 pub(in crate::tree) const CHILD_COUNT: &str = "ChildCount";
-const ACCESSIBLE_ID: &str = "AccessibleId";
+pub(in crate::tree) const ACCESSIBLE_ID: &str = "AccessibleId";
 pub(in crate::tree) const NULL_PATH: &str = "/org/a11y/atspi/null";
 
 pub(in crate::tree) type Reply = Result<Message, zbus::Error>;
@@ -51,6 +52,38 @@ where
             body,
         )
         .await
+}
+
+pub(in crate::tree) async fn property(
+    connection: &Connection,
+    element: &AtspiElement,
+    interface: &str,
+    name: &str,
+) -> Result<OwnedValue, zbus::Error> {
+    deserialize(
+        call(
+            connection,
+            element,
+            PROPERTIES_INTERFACE,
+            "Get",
+            &(interface, name),
+        )
+        .await,
+    )
+}
+
+pub(crate) async fn read_name(
+    connection: &Connection,
+    element: &AtspiElement,
+) -> Option<Option<String>> {
+    property(connection, element, ACCESSIBLE_INTERFACE, NAME)
+        .await
+        .ok()
+        .map(|value| value.downcast_ref::<&str>().ok().map(str::to_owned))
+}
+
+pub(in crate::tree) fn is_null_object(bus: &str, path: &str) -> bool {
+    bus.is_empty() || path == NULL_PATH
 }
 
 /// A read's outcome as a field. An error that shows the application or the
@@ -105,15 +138,10 @@ pub(in crate::tree) async fn get_one<T>(
     convert: fn(&OwnedValue) -> Field<T>,
     liveness: Liveness,
 ) -> Result<Field<T>, AdapterError> {
-    let reply = call(
-        connection,
-        element,
-        PROPERTIES_INTERFACE,
-        "Get",
-        &(ACCESSIBLE_INTERFACE, key),
-    )
-    .await;
-    let read = field(deserialize::<OwnedValue>(reply), liveness)?;
+    let read = field(
+        property(connection, element, ACCESSIBLE_INTERFACE, key).await,
+        liveness,
+    )?;
     Ok(match read {
         Field::Present(value) => convert(&value),
         Field::Absent => Field::Failed(format!("Properties.Get({key}) failed")),
@@ -132,7 +160,7 @@ pub(in crate::tree) fn read_children(
     Ok(raw.map(|entries| {
         entries
             .into_iter()
-            .filter(|(bus, path)| !bus.is_empty() && path.as_str() != NULL_PATH)
+            .filter(|(bus, path)| !is_null_object(bus, path.as_str()))
             .map(|(bus, path)| (bus, path.to_string()))
             .collect()
     }))
@@ -228,13 +256,16 @@ pub(crate) async fn read_node_limited(
             accessible("GetState", purpose != ReadPurpose::Shape),
         ),
         join(
-            accessible(
-                "GetInterfaces",
-                !matches!(
+            async {
+                if matches!(
                     purpose,
                     ReadPurpose::Structure | ReadPurpose::Shape | ReadPurpose::Gate
-                ),
-            ),
+                ) {
+                    None
+                } else {
+                    Some(get_interfaces(connection, element).await)
+                }
+            },
             accessible("GetAttributes", purpose.vocabulary()),
         ),
     )
@@ -260,7 +291,10 @@ pub(crate) async fn read_node_limited(
             properties
         }
     };
-    let interfaces = selected(interfaces, liveness)?;
+    let interfaces = match interfaces {
+        Some(read) => field(read, liveness)?,
+        None => Field::Failed("field not requested".to_owned()),
+    };
     let (extents, actions, view, facts) = join4(
         async {
             if purpose.bounds() {

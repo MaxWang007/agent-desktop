@@ -25,11 +25,11 @@ fn kind(error: &AdapterError) -> &str {
 }
 
 fn landed(fake: &mut Fake, entry: &agent_desktop_core::RefEntry) -> AtspiElement {
-    resolve_anchor(fake, entry, deadline()).expect("the anchor lands")
+    resolve_anchor_from(fake, entry, None, deadline()).expect("the anchor lands")
 }
 
 fn refused(fake: &mut Fake, entry: &agent_desktop_core::RefEntry) -> AdapterError {
-    resolve_anchor(fake, entry, deadline()).expect_err("the anchor is refused")
+    resolve_anchor_from(fake, entry, None, deadline()).expect_err("the anchor is refused")
 }
 
 #[test]
@@ -161,12 +161,12 @@ fn an_expired_deadline_is_a_timeout_and_a_stopped_process_makes_it_unresponsive(
     let mut fake = files();
     let entry = fake.entry_of("/opts2", true);
     let spent = agent_desktop_core::Deadline::after(0).expect("a zero deadline builds");
-    let error = resolve_anchor(&mut fake, &entry, spent).expect_err("spent");
+    let error = resolve_anchor_from(&mut fake, &entry, None, spent).expect_err("spent");
     assert_eq!(error.code, ErrorCode::Timeout);
     assert_eq!(fake.reads.gate, 0);
 
     fake.stopped = Some("Files".to_owned());
-    let error = resolve_anchor(&mut fake, &entry, spent).expect_err("spent");
+    let error = resolve_anchor_from(&mut fake, &entry, None, spent).expect_err("spent");
     assert_eq!(error.code, ErrorCode::AppUnresponsive);
 }
 

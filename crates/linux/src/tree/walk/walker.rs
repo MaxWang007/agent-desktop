@@ -1,10 +1,10 @@
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 
-use super::admit::admit_children;
+use super::admit_children;
 use super::walker_expand::LevelReader;
 use crate::system::SharedBus;
 use crate::tree::element::child_view::ChildSlots;
-use crate::tree::properties::read_purpose::ReadPurpose;
+use crate::tree::properties::field::ReadPurpose;
 use crate::tree::{
     AtspiElement, Expansion, NodeClass, ObservedRead, Walk, WalkCounts, WalkLimits, WalkedNode,
 };
@@ -111,7 +111,7 @@ where
         raw: 0,
         logical: 0,
         index: 0,
-        in_web: limits.root_in_web,
+        in_web: limits.root.in_web,
     }];
     let (mut admitted, mut edges) = (1, 0);
     let mut complete = true;
@@ -241,25 +241,26 @@ pub(crate) fn walk_tree(
     limits: &WalkLimits,
     deadline: Deadline,
 ) -> Result<Walk<ObservedRead>, AdapterError> {
-    walk_tree_for(bus, root, limits, deadline, ReadPurpose::Snapshot)
+    let connection = bus.get(deadline)?;
+    walk_tree_for(&connection, root, limits, deadline, ReadPurpose::Snapshot)
 }
 
 pub(in crate::tree) fn walk_tree_for(
-    bus: &SharedBus,
+    connection: &zbus::blocking::Connection,
     root: &AtspiElement,
     limits: &WalkLimits,
     deadline: Deadline,
     purpose: ReadPurpose,
 ) -> Result<Walk<ObservedRead>, AdapterError> {
-    let connection = bus.get(deadline)?;
     let mut reader =
         LevelReader::new(connection.inner(), root, limits, deadline).for_purpose(purpose);
+    let session = crate::system::display::session_capabilities::SessionCapabilities::current();
     walk_levels(
         root.clone(),
         limits,
         deadline,
         |level| reader.expand(level),
-        super::wrapper::classify,
+        |read| super::wrapper::classify_in(read, &session),
     )
 }
 

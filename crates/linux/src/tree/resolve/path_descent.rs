@@ -7,15 +7,13 @@ use zbus::Connection;
 use super::landing::Landing;
 use crate::system::within;
 use crate::tree::element::child_view::{read_interfaces, read_level_children};
-use crate::tree::properties::liveness::Liveness;
+use crate::tree::properties::absence::Liveness;
+use crate::tree::properties::field::ReadPurpose;
 use crate::tree::properties::node_read::{CHILD_COUNT, count_value, get_one, read_node_for};
-use crate::tree::properties::read_purpose::ReadPurpose;
 use crate::tree::properties::toolkit_trust::read_web_family;
 use crate::tree::walk::level::Level;
-use crate::tree::walk::walker_expand::{UNKNOWN_PID, child_elements, learn_pids};
+use crate::tree::walk::walker_expand::{UNIDENTIFIED, UNKNOWN_PID, child_elements, learn_pids};
 use crate::tree::{AtspiElement, RawNode};
-
-const UNIDENTIFIED: &str = "The owning process of the bus name could not be identified";
 
 /// Follows a stored child-index path from `root`, one full node read per
 /// level. The path indexes the child list the walk stored it from, so the
@@ -47,7 +45,7 @@ pub(crate) fn descend<K>(
             }
             Err(_) => return Ok(Landing::unread()),
         };
-        if level.children_unread || (level.children.is_empty() && level.empty_means_unread) {
+        if level.is_unread() {
             return Ok(Landing::unread());
         }
         match level.child_at(index) {
@@ -88,6 +86,18 @@ pub(crate) struct Levels {
     pids: HashMap<String, u32>,
     web: HashMap<String, bool>,
     deadline: Deadline,
+}
+
+pub(crate) fn read_level(
+    levels: Option<&mut Levels>,
+    element: &AtspiElement,
+    toward: Option<usize>,
+    unopened: &str,
+) -> Result<Level<AtspiElement>, AdapterError> {
+    match levels {
+        Some(levels) => levels.read(element, toward),
+        None => Err(AdapterError::internal(unopened)),
+    }
 }
 
 impl Levels {

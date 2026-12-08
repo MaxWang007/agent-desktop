@@ -3,7 +3,8 @@ use crate::ref_action::{
     ref_action_wait_support::trace_resolve_error,
 };
 use crate::refs::ref_identity::element_token;
-use crate::refs::resolve_saved_ref::{resolve_saved_ref, saved_ref_landing};
+use crate::refs::ref_landing::RefLanding;
+use crate::refs::resolve_saved_ref::{resolve_saved_ref_landing, saved_ref_landing};
 use crate::{AdapterError, InteractionLease, NativeHandle};
 
 /// The handle a dispatch acts on, resolved under the interaction lease. A
@@ -19,7 +20,7 @@ pub(super) fn resolve_for_dispatch(
     target: &RefActionContext<'_>,
     resolved: Option<NativeHandle>,
     lease: &InteractionLease,
-) -> Result<NativeHandle, AdapterError> {
+) -> Result<(NativeHandle, RefLanding), AdapterError> {
     match resolved
         .filter(|_| element_token(target.entry).is_none() && target.entry.scope.chain.is_empty())
     {
@@ -30,11 +31,21 @@ pub(super) fn resolve_for_dispatch(
             target.deadline,
             lease,
         )
-        .map(|()| handle),
-        None => resolve_saved_ref(target.adapter, target.entry, target.deadline, Some(lease)),
+        .map(|()| (handle, RefLanding::Original)),
+        None => {
+            resolve_saved_ref_landing(target.adapter, target.entry, target.deadline, Some(lease))
+        }
     }
     .map_err(mark_pre_dispatch_resolution_failure)
     .inspect_err(|error| trace_resolve_error(target.context, target.ref_id, error))
+}
+
+/// The ref resolved again after a scroll that returned no handle of its own.
+pub(super) fn resolve_again(
+    target: &RefActionContext<'_>,
+    lease: &InteractionLease,
+) -> Result<(NativeHandle, RefLanding), AdapterError> {
+    resolve_saved_ref_landing(target.adapter, target.entry, target.deadline, Some(lease))
 }
 
 #[cfg(test)]

@@ -108,6 +108,7 @@ export GSETTINGS_BACKEND=keyfile
 export XDG_CURRENT_DESKTOP=GNOME
 export AGENT_DESKTOP_PRIVATE_SESSION=$rt
 export AGENT_DESKTOP_HOME=$rt/ad-home
+export AGENT_DESKTOP_PRIVATE_SCREEN=$screen
 
 bus_address="unix:path=$rt/bus"
 dbus-daemon --session --nofork --address="$bus_address" 2> "$rt/bus.log" &

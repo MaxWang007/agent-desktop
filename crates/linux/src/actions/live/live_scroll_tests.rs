@@ -104,7 +104,6 @@ impl Drop for Paused {
 #[test]
 #[ignore = "drives GTK in scripts/private-session.sh --wm"]
 fn scroll_to_timeout_after_dispatch_is_uncertain_and_a_false_reply_is_absent() {
-    use crate::actions::scroll::scroll_into_view::ScrollPort;
     use agent_desktop_core::{Deadline, ErrorCode};
     let (bench, state) = open("stable");
     let far = bench.named("Far");
@@ -113,6 +112,7 @@ fn scroll_to_timeout_after_dispatch_is_uncertain_and_a_false_reply_is_absent() {
     let before = read(&state);
     let mut port = crate::actions::scroll::scroll_bus::BusPort::new(
         bus,
+        crate::actions::call::test_caps(),
         &far,
         element,
         Deadline::after(3_000).unwrap(),
@@ -135,6 +135,7 @@ fn scroll_to_timeout_after_dispatch_is_uncertain_and_a_false_reply_is_absent() {
     );
     let mut port = crate::actions::scroll::scroll_bus::BusPort::new(
         bus,
+        crate::actions::call::test_caps(),
         &far,
         element,
         Deadline::after(250).unwrap(),

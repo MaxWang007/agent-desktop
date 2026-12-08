@@ -5,11 +5,12 @@ use agent_desktop_core::{
     AdapterError, Deadline, ErrorCode, InteractionPolicy, SurfaceOpening, WindowInfo, WindowState,
 };
 
+use crate::system::shell::kinds::Located;
 use crate::system::shell::kinds::ShellKind;
 use crate::system::shell::light::Light;
-use crate::system::shell::located::Located;
 use crate::system::shell::open::{Opened, Surface, open_with, showing_of};
 use crate::tree::AtspiElement;
+use crate::tree::test_support::helpers::deadline;
 
 struct World {
     showing: Cell<bool>,
@@ -94,10 +95,6 @@ impl Surface for World {
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration.min(Duration::from_millis(5)));
     }
-}
-
-fn deadline(ms: u64) -> Deadline {
-    Deadline::after(ms).expect("a deadline builds")
 }
 
 fn open_standard(world: &World) -> Result<(WindowInfo, Opened), AdapterError> {
@@ -221,7 +218,6 @@ fn light(showing: bool) -> Light {
         name: String::new(),
         extents: None,
         showing,
-        visible: true,
         children: Vec::new(),
     }
 }

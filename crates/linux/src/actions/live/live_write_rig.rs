@@ -5,7 +5,7 @@ use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::fixture::{deadline, wait_until};
-use crate::actions::context::Target;
+use crate::actions::call::Target;
 use crate::system::{SharedBus, owner_process_id};
 use crate::tree::AtspiElement;
 use crate::tree::test_support::live_process::{is_running, process_report};
@@ -230,6 +230,7 @@ pub(super) fn target<'a>(
 ) -> Target<'a> {
     Target {
         bus: &probe.bus,
+        caps: crate::actions::call::test_caps(),
         handle,
         element,
         deadline: deadline(budget_ms),

@@ -28,7 +28,7 @@ fn an_entry_with_a_launcher_switch_still_finds_the_instance_that_runs_without_it
         ),
     )
     .expect("entry");
-    let index = crate::system::app::alias_cache::AliasCache::new().index(&fixture.search.data_dirs);
+    let index = crate::system::app::app_alias::AliasCache::new().index(&fixture.search.data_dirs);
     let running = running_without_arguments(&program);
 
     let plan = resolve("editor", &[], &fixture.search, &index).expect("resolve");
@@ -54,7 +54,7 @@ fn an_entry_with_a_launcher_switch_still_finds_the_instance_that_runs_without_it
 #[test]
 fn another_invocation_of_the_same_interpreter_is_never_the_running_instance() {
     let fixture = fixture(&[], &[]);
-    let index = crate::system::app::alias_cache::AliasCache::new().index(&fixture.search.data_dirs);
+    let index = crate::system::app::app_alias::AliasCache::new().index(&fixture.search.data_dirs);
     let other_code = running_with("/usr/bin/python3", &["-c", "import time; time.sleep(30)"]);
     let other_script = running_with("/usr/bin/python3", &["/opt/other.py"]);
     let wanted = ["-c".to_owned(), "print(1)".to_owned()];
@@ -126,7 +126,7 @@ fn entry_for(exec_tail: &str) -> (super::tests::Fixture, std::path::PathBuf, sup
         ),
     )
     .expect("entry");
-    let index = crate::system::app::alias_cache::AliasCache::new().index(&fixture.search.data_dirs);
+    let index = crate::system::app::app_alias::AliasCache::new().index(&fixture.search.data_dirs);
     let plan = resolve("files", &[], &fixture.search, &index).expect("resolve");
     (fixture, program, plan)
 }
@@ -157,7 +157,7 @@ fn a_path_is_not_a_document_for_an_entry_that_takes_none() {
 #[test]
 fn no_attach_with_arguments_refuses_on_an_instance_started_with_other_documents() {
     let (fixture, program, _plan) = entry_for("--new-window %U");
-    let index = crate::system::app::alias_cache::AliasCache::new().index(&fixture.search.data_dirs);
+    let index = crate::system::app::app_alias::AliasCache::new().index(&fixture.search.data_dirs);
     let arguments = ["--new-window".to_owned(), "/home/user/scratch".to_owned()];
     let plan = resolve("files", &arguments, &fixture.search, &index).expect("resolve");
     let running = running_with_words(&program, &["--new-window", "/home/user/other"]);

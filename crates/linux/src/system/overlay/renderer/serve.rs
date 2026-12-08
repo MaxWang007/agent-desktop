@@ -13,8 +13,8 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use serde_json::{Value, json};
 
 use super::endpoint::{
-    Endpoint, own_executable, own_executable_replaced, parse_request, peer_is_trusted, read_line,
-    write_line,
+    Endpoint, HOLD_CAP, Request, own_executable, own_executable_replaced, parse_request,
+    peer_is_trusted, read_line, write_line,
 };
 use super::lifecycle::{ServeEffect, ServeEvent, ServeState, step};
 use super::stage::Stage;
@@ -59,6 +59,20 @@ impl Timers {
             idle_since: now,
         }
     }
+}
+
+/// How long the loop may sleep: until the next session check, the idle limit
+/// or the end of a hold, whichever is first.
+pub(crate) fn poll_timeout(
+    now: Instant,
+    next_watch: Instant,
+    hold_until: Option<Instant>,
+) -> Duration {
+    let mut timeout = next_watch.saturating_duration_since(now).min(IDLE_EXIT);
+    if let Some(until) = hold_until {
+        timeout = timeout.min(until.saturating_duration_since(now));
+    }
+    timeout
 }
 
 pub(crate) struct Server {
@@ -110,6 +124,9 @@ impl Server {
     fn serve(&mut self) -> Result<(), AdapterError> {
         loop {
             let now = Instant::now();
+            if self.stage.expire(now).unwrap_or(false) {
+                self.settle();
+            }
             self.watch_sessions(now);
             if self.stage.is_empty() {
                 if now.saturating_duration_since(self.timers.idle_since) >= IDLE_EXIT
@@ -146,7 +163,7 @@ impl Server {
 
     fn wait(&self, now: Instant) -> io::Result<bool> {
         let next = self.timers.watched_at + WATCH_EVERY;
-        let timeout = next.saturating_duration_since(now).min(IDLE_EXIT);
+        let timeout = poll_timeout(now, next, self.stage.hold_until());
         let mut fds = [
             PollFd::new(&self.listener, PollFlags::IN),
             PollFd::from_borrowed_fd(self.stage.link(), PollFlags::IN),
@@ -195,6 +212,15 @@ impl Server {
         own_executable_replaced(Some(path.as_path()), Some(*id))
     }
 
+    fn serve_request(&mut self, request: Request) -> Result<(), String> {
+        match request {
+            Request::Draw(control) => control.validate().and_then(|()| self.stage.apply(&control)),
+            Request::Hold { bound } => self.stage.hold(bound.min(HOLD_CAP), Instant::now()),
+            Request::Release => self.stage.release(),
+        }
+        .map_err(|fault| fault.message)
+    }
+
     /// Answers one connection. `Ok(true)` asks the loop to retire: the peer
     /// belongs to the binary that replaced this renderer, and it was just
     /// told to respawn.
@@ -211,13 +237,12 @@ impl Server {
         let outcome = read_line(stream, CONNECTION_TIMEOUT)
             .map_err(|fault| fault.to_string())
             .and_then(parse_request)
-            .and_then(|control| {
-                control
-                    .validate()
-                    .and_then(|()| self.stage.apply(&control))
-                    .map_err(|fault| fault.message)
-            });
+            .and_then(|request| self.serve_request(request));
         self.settle();
         write_line(stream, &reply(outcome)).map(|()| false)
     }
 }
+
+#[cfg(test)]
+#[path = "serve_hold_tests.rs"]
+mod hold_tests;

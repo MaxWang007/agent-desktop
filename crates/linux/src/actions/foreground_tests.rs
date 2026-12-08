@@ -7,7 +7,7 @@ use crate::tree::capabilities::action_read::NodeView;
 use crate::tree::properties::toolkit_trust::ToolkitKind::{self, Gtk3, Gtk4, Other, Qt};
 use crate::tree::test_support::helpers::{read_of, view_of, words};
 use crate::tree::vocabulary::role_numbers::{COMBO_BOX, MENU_ITEM, PUSH_BUTTON, TOGGLE_BUTTON};
-use crate::tree::vocabulary::state_bits::{HAS_POPUP, SHOWING};
+use crate::tree::vocabulary::states::{HAS_POPUP, SHOWING};
 
 /// A node as pinned on linuxbox: role, name, actions, whether it carries
 /// HAS_POPUP and whether it offers Selection.
@@ -200,7 +200,16 @@ fn a_headless_focus_takes_the_foreground_and_a_policy_that_allows_it_reads_nothi
     let bus = crate::system::SharedBus::default();
     let handle = crate::tree::AtspiElement::new(":1.9", "/item", 9).into_native_handle();
     let deadline = Deadline::standard().unwrap();
-    let of = |request: ActionRequest| foreground_effect(&bus, &handle, &request, deadline).unwrap();
+    let of = |request: ActionRequest| {
+        foreground_effect(
+            &bus,
+            crate::actions::call::test_caps(),
+            &handle,
+            &request,
+            deadline,
+        )
+        .unwrap()
+    };
     assert_eq!(
         of(ActionRequest::headless(Action::SetFocus)),
         Some(DeclaredEffect {

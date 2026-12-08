@@ -4,7 +4,7 @@ use super::*;
 use crate::tree::observe::node_evidence::evidence_for;
 use crate::tree::test_support::helpers::{read_of, words};
 use crate::tree::vocabulary::role_numbers::{PASSWORD_TEXT, PUSH_BUTTON, SLIDER};
-use crate::tree::vocabulary::state_bits::{ENABLED, READ_ONLY, SENSITIVE, SHOWING, VISIBLE};
+use crate::tree::vocabulary::states::{ENABLED, READ_ONLY, SENSITIVE, SHOWING, VISIBLE};
 use crate::tree::{AtspiElement, Extents, Field, element::ancestry};
 
 fn framed() -> AtspiElement {
@@ -49,7 +49,7 @@ fn hidden(read: &ObservedRead) -> bool {
 
 #[test]
 fn gtk4_entry_activation_is_refused_without_removing_real_click_verbs_or_bounds() {
-    use crate::system::process::toolkit_id::ToolkitId;
+    use crate::tree::properties::toolkit_id::ToolkitId;
     use crate::tree::vocabulary::role_numbers::{ENTRY, TEXT};
     for (role, version, names, clickable) in [
         (ENTRY, "4.14.5", vec!["Activate"], false),

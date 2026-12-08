@@ -89,7 +89,7 @@ fn settle_and_tree_predicate_boundaries() {
 fn both_web_document_roles_require_a_read_non_busy_state() {
     use crate::tree::Field;
     use crate::tree::test_support::helpers::words;
-    use crate::tree::vocabulary::state_bits::BUSY;
+    use crate::tree::vocabulary::states::BUSY;
     for role in [DOCUMENT_WEB, DOCUMENT_FRAME] {
         let mut document = node(role, vec![]);
         assert!(has_web_document(&document));

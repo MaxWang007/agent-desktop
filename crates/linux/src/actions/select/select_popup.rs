@@ -4,24 +4,22 @@ use agent_desktop_core::{
 };
 use serde_json::json;
 
-use super::select_exclusive::selected_child;
-use super::select_identity::with_current_row;
-use super::select_search::{Hit, Search, name_matches, search};
-use crate::actions::action_call::resolve_verb;
+use super::select_index::with_current_row;
+use super::select_verb::selected_child;
+use crate::actions::call::{Target, resolve_verb};
 use crate::actions::click::{
     POLL_STEP, deliver, invoke_verb, names_of, opens_popup, popup_inner, refusal, run_single_rung,
 };
-use crate::actions::context::Target;
-use crate::actions::disclosure::set_expanded;
 use crate::actions::select::{
     BusReader, SELECT_SETTLE, advertises_selection, children_of, container_target, handle_of,
     miss_error, no_route, parent_of, unchanged_is_ignored,
 };
+use crate::actions::toggle_state::set_expanded;
 use crate::tree::AtspiElement;
 use crate::tree::capabilities::action_names::verbs_for;
 use crate::tree::capabilities::action_read::{NodeView, read_node_view};
 use crate::tree::vocabulary::role_numbers::{COMBO_BOX, LABEL};
-use crate::tree::vocabulary::state_bits::EXPANDED;
+use crate::tree::vocabulary::states::EXPANDED;
 
 const COMMIT_VERBS: [&str; 1] = ["default.activate"];
 const POPOVER_CLIMB: usize = 6;
@@ -64,12 +62,8 @@ pub(in crate::actions) fn first_label(
 
 pub(in crate::actions) fn displayed_value(target: &Target<'_>) -> Option<String> {
     let inner = popup_inner(target, verbs_for(&Action::Expand)).ok()??;
-    let inner_target = inner.target(target).ok()?;
-    let mut reader = BusReader {
-        bus: target.bus,
-        deadline: target.deadline,
-        inspected_role: None,
-    };
+    let inner_target = container_target(target, &inner).ok()?;
+    let mut reader = BusReader::of(target);
     first_label(&mut reader, inner_target.element)
 }
 
@@ -83,8 +77,7 @@ fn popover_of(
         let Some(parent) = parent_of(reader.bus, &node, reader.deadline)? else {
             return Ok(None);
         };
-        if parent.bus_name() == target.element.bus_name() && parent.path() == target.element.path()
-        {
+        if parent.same_object(target.element) {
             return Ok(None);
         }
         let handle = handle_of(&parent);
@@ -120,11 +113,7 @@ fn shown_value(
 }
 
 fn choose(target: &Target<'_>, display_value: &str) -> Result<ActionResult, AdapterError> {
-    let mut reader = BusReader {
-        bus: target.bus,
-        deadline: target.deadline,
-        inspected_role: None,
-    };
+    let mut reader = BusReader::of(target);
     let hit = match search(&mut reader, target.element, display_value)? {
         Search::Found(hit) => hit,
         miss => return Err(miss_error(&miss)),
@@ -243,3 +232,148 @@ mod tests {
         assert!(!value_already_shown(None, "Gamma"));
     }
 }
+
+pub(crate) const NODE_LIMIT: usize = 2048;
+pub(crate) const DEPTH_LIMIT: usize = 8;
+
+pub(crate) struct Inspected {
+    pub(crate) name: Option<String>,
+    pub(crate) selection: bool,
+    pub(crate) selectable: bool,
+}
+
+pub(crate) trait ItemReader {
+    type Node: Clone;
+
+    fn inspect(&mut self, node: &Self::Node) -> Result<Inspected, AdapterError>;
+
+    /// The children of `node` and whether they are all of them.
+    fn children(&mut self, node: &Self::Node) -> Result<(Vec<Self::Node>, bool), AdapterError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Container<N> {
+    pub(crate) node: N,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Hit<N> {
+    pub(crate) item: N,
+    pub(crate) container: Option<Container<N>>,
+    pub(crate) row: Option<N>,
+    pub(crate) own: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Search<N> {
+    Found(Hit<N>),
+    Ambiguous,
+    NotFound { selectable: bool },
+    Incomplete,
+}
+
+pub(crate) fn name_matches(name: &str, wanted: &str) -> bool {
+    name.trim().to_lowercase() == wanted.trim().to_lowercase()
+}
+
+struct Pending<N> {
+    node: N,
+    depth: usize,
+    container: Option<Container<N>>,
+    row: Option<N>,
+}
+
+pub(crate) fn search<R: ItemReader>(
+    reader: &mut R,
+    root: &R::Node,
+    wanted: &str,
+) -> Result<Search<R::Node>, AdapterError> {
+    let mut stack = vec![Pending {
+        node: root.clone(),
+        depth: 0,
+        container: None,
+        row: None,
+    }];
+    let mut seen = 0;
+    let mut selectable = false;
+    let mut incomplete = false;
+    let mut found: Option<Hit<R::Node>> = None;
+    while let Some(pending) = stack.pop() {
+        if seen >= NODE_LIMIT {
+            incomplete = true;
+            break;
+        }
+        seen += 1;
+        let inspected = match reader.inspect(&pending.node) {
+            Ok(inspected) => inspected,
+            Err(error) if pending.depth == 0 => return Err(error),
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
+        };
+        selectable |= inspected.selectable;
+        let matched = inspected
+            .name
+            .as_deref()
+            .is_some_and(|name| name_matches(name, wanted));
+        if matched {
+            if found.is_some() {
+                return Ok(Search::Ambiguous);
+            }
+            found = Some(Hit {
+                item: pending.node,
+                container: pending.container,
+                row: pending.row,
+                own: pending.depth == 0,
+            });
+            continue;
+        }
+        let children = match reader.children(&pending.node) {
+            Ok((children, whole)) => {
+                incomplete |= !whole;
+                children
+            }
+            Err(error) if pending.depth == 0 => return Err(error),
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
+        };
+        if pending.depth >= DEPTH_LIMIT {
+            incomplete |= !children.is_empty();
+            continue;
+        }
+        for child in children.into_iter().rev() {
+            let container = if inspected.selection {
+                Some(Container {
+                    node: pending.node.clone(),
+                })
+            } else {
+                pending.container.clone()
+            };
+            let row = if inspected.selection {
+                Some(child.clone())
+            } else {
+                pending.row.clone()
+            };
+            stack.push(Pending {
+                node: child,
+                depth: pending.depth + 1,
+                container,
+                row,
+            });
+        }
+    }
+    if incomplete {
+        return Ok(Search::Incomplete);
+    }
+    Ok(match found {
+        Some(hit) => Search::Found(hit),
+        None => Search::NotFound { selectable },
+    })
+}
+
+#[cfg(test)]
+#[path = "select_search_tests.rs"]
+mod select_search_tests;

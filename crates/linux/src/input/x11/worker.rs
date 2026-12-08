@@ -1,3 +1,4 @@
+use super::xtest_sink::XtestSink;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -5,12 +6,14 @@ use std::time::Duration;
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 use serde_json::json;
 
-use super::held_journal::HeldJournal;
 use super::progress::Progress;
-use super::sink::X11Sink;
+use super::receiver_read::{changed_after, refused_before};
 use super::sink_error::SinkError;
 use super::verify;
-use crate::input::delivery::Delivery;
+use crate::input::deliver::Delivery;
+use crate::input::deliver_phase::{Lifecycle, Phase};
+use crate::input::held_journal::HeldJournal;
+use crate::input::held_sweep::reported;
 use crate::input::plan::Plan;
 use crate::input::release_guard::ReleaseGuard;
 use crate::input::release_state::ReleaseState;
@@ -27,7 +30,7 @@ pub(crate) enum Report {
 pub(crate) struct Link {
     pub(crate) reports: Sender<Report>,
     pub(crate) proceed: Receiver<bool>,
-    pub(crate) journal: Option<HeldJournal>,
+    pub(crate) journal_root: Option<std::path::PathBuf>,
 }
 
 pub(crate) fn mark_started(error: AdapterError, started: bool) -> AdapterError {
@@ -39,39 +42,53 @@ pub(crate) fn mark_started(error: AdapterError, started: bool) -> AdapterError {
 }
 
 pub(crate) fn work(
-    mut sink: impl X11Sink,
+    mut sink: XtestSink,
     plans: Vec<Plan>,
     link: &Link,
     deadline: Deadline,
     progress: &Progress,
 ) {
-    let outcome = execute(&mut sink, &plans, link, deadline, progress);
+    let outcome = reported(execute(&mut sink, &plans, link, deadline, progress));
     let _ = link.reports.send(Report::Done(outcome));
 }
 
 fn execute(
-    sink: &mut dyn X11Sink,
+    sink: &mut XtestSink,
     plans: &[Plan],
     link: &Link,
     deadline: Deadline,
     progress: &Progress,
 ) -> Result<Delivery, AdapterError> {
     preflight(sink, plans)?;
-    if let Some(journal) = &link.journal {
-        journal.release_stale(sink)?;
-    }
+    let mut life = Lifecycle::at(Phase::Planned);
+    let journal = HeldJournal::open(link.journal_root.as_deref(), sink.scope()?)?;
+    let swept = journal.release_stale(sink)?;
+    journal.arm()?;
+    life.step(Phase::Prepared)?;
     let mut guard = ReleaseGuard::new(sink);
-    guard.journal_to(link.journal.clone());
+    guard.journal_to(Some(journal));
     for plan in plans {
         if !gate_passed(link) {
             let stopped = AdapterError::internal("The input call was stopped between steps");
             return Err(guard.abort(stopped, ABORT_SUGGESTION));
         }
+        if life.phase() == Phase::Prepared {
+            life.step(Phase::InFlight)?;
+        }
         guard.set_origin(plan.release_origin);
-        let outcome = run_plan(&mut guard, plan, deadline, progress);
+        let outcome = hold_receiver(&mut guard, plan.receiver, |guard| {
+            run_plan(guard, plan, deadline, progress)
+        });
         if let Err(error) = outcome {
+            life.step(Phase::UnknownOrPartial)?;
+            life.step(Phase::Releasing)?;
+            life.step(Phase::Finished)?;
             return Err(guard.abort(error, ABORT_SUGGESTION));
         }
+    }
+    if life.phase() == Phase::InFlight {
+        life.step(Phase::Unverified)?;
+        life.step(Phase::Releasing)?;
     }
     if let Err(error) = guard.finish().map_err(SinkError::into_adapter) {
         return Err(guard.abort(error, ABORT_SUGGESTION));
@@ -81,16 +98,45 @@ fn execute(
     verify::check(guard.sink(), &touched, deadline).map_err(|error| {
         ReleaseState::resumed(delivered, false).enrich_error(error, ABORT_SUGGESTION)
     })?;
+    life.step(Phase::Finished)?;
     Ok(Delivery {
         delivered_events: guard.delivered(),
+        emergency_release_posted: swept,
     })
+}
+
+fn hold_receiver(
+    guard: &mut ReleaseGuard<'_>,
+    receiver: Option<u32>,
+    burst: impl FnOnce(&mut ReleaseGuard<'_>) -> Result<(), AdapterError>,
+) -> Result<(), AdapterError> {
+    let Some(client) = receiver else {
+        return burst(guard);
+    };
+    let before = guard
+        .sink()
+        .receiver(client)
+        .map_err(SinkError::into_adapter)?;
+    if !before.holds(client) {
+        return Err(refused_before(client, &before));
+    }
+    burst(guard)?;
+    let after = guard
+        .sink()
+        .receiver(client)
+        .map_err(SinkError::into_adapter)?;
+    if after.holds(client) {
+        Ok(())
+    } else {
+        Err(changed_after(client, &after))
+    }
 }
 
 fn gate_passed(link: &Link) -> bool {
     link.reports.send(Report::Gate).is_ok() && link.proceed.recv().unwrap_or(false)
 }
 
-fn preflight(sink: &mut dyn X11Sink, plans: &[Plan]) -> Result<(), AdapterError> {
+fn preflight(sink: &mut XtestSink, plans: &[Plan]) -> Result<(), AdapterError> {
     if !plans
         .iter()
         .flat_map(|plan| &plan.steps)
@@ -137,10 +183,9 @@ fn run_step(
     progress: &Progress,
 ) -> Result<(), AdapterError> {
     if !matches!(step, Step::Pause(_) | Step::CheckTextState) && !progress.begin_dispatch() {
-        return Err(mark_started(
-            deadline.timeout_error(),
-            progress.has_started(),
-        ));
+        return Err(deadline.timeout_error().with_details(json!({
+            "physical_delivery_started": progress.has_started(),
+        })));
     }
     let sent = match step {
         Step::CheckTextState => {
@@ -166,10 +211,9 @@ fn check_alive(
     delivered: u32,
 ) -> Result<(), AdapterError> {
     if progress.is_cancelled() || deadline.is_expired() {
-        return Err(mark_started(
-            deadline.timeout_error(),
-            progress.has_started() || delivered > 0,
-        ));
+        return Err(deadline.timeout_error().with_details(json!({
+            "physical_delivery_started": progress.has_started() || delivered > 0,
+        })));
     }
     Ok(())
 }
@@ -197,3 +241,7 @@ mod tests;
 #[cfg(test)]
 #[path = "worker_cancel_tests.rs"]
 mod cancel_tests;
+
+#[cfg(test)]
+#[path = "worker_receiver_tests.rs"]
+mod receiver_tests;

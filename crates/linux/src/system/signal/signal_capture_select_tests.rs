@@ -2,9 +2,9 @@ use agent_desktop_core::{ProcessIdentity, SignalFilter};
 
 use super::selector;
 use crate::system::process::process_facts::ProcessFacts;
-use crate::system::process::toolkit_id::ToolkitId;
 use crate::system::registry::registry_app::{RegistryApp, assemble};
 use crate::tree::AtspiElement;
+use crate::tree::properties::toolkit_id::ToolkitId;
 
 fn registry(apps: Vec<RegistryApp>) -> crate::system::registry::Registry {
     crate::system::registry::Registry {
@@ -20,7 +20,7 @@ fn unanswering_app(pid: u32, comm: &str) -> RegistryApp {
             executable: None,
             comm: comm.to_owned(),
             exe_basename: Some(comm.to_owned()),
-            instance: "boot:1".to_owned(),
+            instance: "0123456789abcdef0123456789abcdef:1".to_owned(),
         },
         None,
         ToolkitId::default(),
@@ -31,7 +31,10 @@ fn unanswering_app(pid: u32, comm: &str) -> RegistryApp {
 fn a_pinned_process_is_selected_by_its_pid_whatever_name_the_app_now_has() {
     let filter = SignalFilter {
         app: Some("busy.py".to_owned()),
-        process: Some(ProcessIdentity::new(7u32, "boot:1")),
+        process: Some(ProcessIdentity::new(
+            7u32,
+            "0123456789abcdef0123456789abcdef:1",
+        )),
     };
     let registry = registry(vec![
         unanswering_app(7, "python3"),

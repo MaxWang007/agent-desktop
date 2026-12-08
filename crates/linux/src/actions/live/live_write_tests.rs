@@ -6,8 +6,8 @@ use agent_desktop_core::{
 };
 use zbus::zvariant::Value;
 
-use crate::actions::action_call::do_action;
-use crate::actions::chain::run_semantic_chain;
+use crate::actions::call::do_action;
+use crate::actions::call::run_semantic_chain;
 use crate::actions::write::mutation::{WriteKind, WriteReply};
 use crate::actions::write::write_call::{Call, invoke};
 
@@ -40,7 +40,7 @@ fn assert_stays<T: std::fmt::Debug + PartialEq>(
 }
 
 fn set_current_value(
-    target: &crate::actions::context::Target<'_>,
+    target: &crate::actions::call::Target<'_>,
     value: f64,
 ) -> Result<WriteReply, AdapterError> {
     invoke(
@@ -194,7 +194,10 @@ fn write_live_a_destroyed_widget_is_stale_where_the_toolkit_reports_it() {
             );
         }
         let framed_handle = NativeHandle::new(framed.clone());
-        let clicked = crate::actions::click::click(&target(&probe, &framed_handle, &framed, 4_000));
+        let clicked = crate::actions::click::activate(
+            &target(&probe, &framed_handle, &framed, 4_000),
+            &Action::Click,
+        );
         println!(
             "write_live {label}: destroyed click {:?}",
             clicked.as_ref().map_err(describe)

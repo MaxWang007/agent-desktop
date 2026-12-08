@@ -4,7 +4,7 @@ use super::live_bench::Toolkit;
 use super::live_bench_iteration::each_scripts;
 use super::live_widget_tests::widgets;
 use crate::tree::vocabulary::role_numbers::PUSH_BUTTON;
-use crate::tree::vocabulary::state_bits::FOCUSED;
+use crate::tree::vocabulary::states::FOCUSED;
 
 #[test]
 #[ignore = "drives real desktop applications; run through scripts/private-session.sh --wm"]

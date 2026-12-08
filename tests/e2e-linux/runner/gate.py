@@ -26,13 +26,28 @@ TIER_TOOLS = {
     "x11-openbox": ("xdotool", "wmctrl", "xclip"),
     "x11-mutter": ("gnome-shell", "xdotool", "wmctrl", "xclip"),
     "wayland": ("gnome-shell", "wl-copy", "wl-paste"),
+    "wayland-wlr": ("sway", "swaymsg", "wayland-info"),
 }
 
 TIER_SCRIPTS = {
     "x11-openbox": (session.SCRIPT_PRIVATE_SESSION,),
     "x11-mutter": (session.SCRIPT_PRIVATE_SESSION, session.SCRIPT_MUTTER_SHELL),
     "wayland": (session.SCRIPT_PRIVATE_SESSION, session.SCRIPT_WAYLAND_SHELL),
+    "wayland-wlr": (session.SCRIPT_PRIVATE_SESSION, session.SCRIPT_WLROOTS_SHELL),
 }
+
+
+SOFT_TIERS = ("wayland-wlr",)
+
+
+def tier_unmet(tier: str, *, which=shutil.which, extra_paths: tuple[Path, ...] = ()) -> list[str]:
+    if tier not in SOFT_TIERS:
+        return []
+    unmet = [f"missing tool for tier {tier}: {tool}"
+             for tool in TIER_TOOLS.get(tier, ()) if not _tool_found(tool, extra_paths, which)]
+    unmet += [f"missing session script for tier {tier}: {script.name}"
+              for script in TIER_SCRIPTS.get(tier, ()) if not script.is_file()]
+    return unmet
 
 
 def _default_gi_probe() -> str | None:
@@ -77,6 +92,8 @@ def check_prerequisites(
         if not _tool_found(tool, extra_paths, which):
             missing.append(f"missing tool: {tool}")
     for tier in selected:
+        if tier in SOFT_TIERS:
+            continue
         for tool in TIER_TOOLS.get(tier, ()):
             if not _tool_found(tool, extra_paths, which):
                 missing.append(f"missing tool for tier {tier}: {tool}")

@@ -9,7 +9,7 @@ fn owner() -> Running {
     Running {
         executable: None,
         pid: 4_000_000,
-        instance: "boot:9".to_owned(),
+        instance: "0123456789abcdef0123456789abcdef:9".to_owned(),
         name: "tool".to_owned(),
     }
 }
@@ -20,7 +20,7 @@ fn window() -> WindowInfo {
         title: "Tool".to_owned(),
         app: "tool".to_owned(),
         pid: ProcessId::new(4_000_000),
-        process_instance: Some("boot:9".to_owned()),
+        process_instance: Some("0123456789abcdef0123456789abcdef:9".to_owned()),
         bounds: None,
         state: Default::default(),
     }

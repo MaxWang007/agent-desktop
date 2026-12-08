@@ -11,16 +11,16 @@ use serde_json::json;
 use zbus::proxy::MethodFlags;
 use zbus::zvariant::{OwnedValue, Signature};
 
-use super::context::Target;
-use super::process_check::judge_owner;
-use crate::actions::chain::run_semantic_chain;
-use crate::system::x11::map::{ClientMatch, match_client};
-use crate::system::x11::stacking::stacking_source::StackingSource;
-use crate::system::x11::{DisplayReader, FrameFacts, X11State, menu_export};
+use super::call::Target;
+use super::call::judge_owner;
+use crate::actions::call::run_semantic_chain;
+use crate::system::bus::session_bus::SessionBus;
+use crate::system::window::surface_read::read_surface;
+use crate::system::x11::popups;
 use crate::system::{ACCESSIBLE_INTERFACE, PROPERTIES_INTERFACE, owner_process_id, within};
 use crate::tree::capabilities::action_read::NodeView;
 use crate::tree::vocabulary::role_numbers::is_menu_item;
-use crate::tree::{AtspiElement, ReadPurpose, call, read_node_for};
+use crate::tree::{AtspiElement, call};
 
 fn refuse(message: &str) -> AdapterError {
     super::click::refusal(
@@ -28,6 +28,15 @@ fn refuse(message: &str) -> AdapterError {
         message,
         json!({ "native_menu": "unresolved" }),
     )
+}
+
+fn session_refusal(error: AdapterError) -> AdapterError {
+    match error.code {
+        ErrorCode::Timeout => error,
+        _ => {
+            refuse("The exported menu action could not be read").with_platform_detail(error.message)
+        }
+    }
 }
 
 fn read_error(error: zbus::Error) -> AdapterError {
@@ -67,33 +76,19 @@ pub(super) fn try_click(
     let Some(frame) = frame else { return Ok(None) };
     let accessibility = target.bus.get(target.deadline)?;
     let deadline = target.deadline;
-    let (node, state) = std::thread::scope(|scope| {
-        let display = scope.spawn(|| DisplayReader.clients_within(deadline));
-        let node = within(target.deadline, async {
-            read_node_for(accessibility.inner(), &frame, ReadPurpose::Frame).await
-        });
-        (node, display.join())
-    });
-    let (node, _) = node?;
-    let Ok(X11State::Ready { clients, .. }) = state else {
+    let caps = target.caps;
+    let Some((_, state)) = read_surface(target.bus, caps, &frame, None, deadline)? else {
         return Ok(None);
     };
-    let facts = FrameFacts {
-        pid: frame.pid(),
-        title: node.properties.name.present().cloned().unwrap_or_default(),
-        extents: node.extents.present().copied(),
-        global_position: false,
-        size_identity: false,
-    };
-    let ClientMatch::One(client) = match_client(&facts, &clients) else {
+    let Some(client) = state.unique_client() else {
         return Ok(None);
     };
-    let Some(export) = menu_export::read(client, target.element.pid(), target.deadline) else {
+    let Some(export) =
+        popups::read_menu_export(caps, client, target.element.pid(), target.deadline)
+    else {
         return Ok(None);
     };
-    let session = within(target.deadline, async {
-        zbus::Connection::session().await.map_err(read_error)
-    })?;
+    let session = SessionBus::get(target.deadline).map_err(session_refusal)?;
     within(target.deadline, async {
         judge_owner(
             target.element.pid(),
@@ -190,6 +185,8 @@ pub(super) fn try_click(
     .map(Some)
 }
 
-pub(crate) mod native_menu_action;
 pub(crate) mod native_menu_model;
-pub(crate) mod native_menu_search;
+
+#[cfg(test)]
+#[path = "native_menu_tests.rs"]
+mod tests;

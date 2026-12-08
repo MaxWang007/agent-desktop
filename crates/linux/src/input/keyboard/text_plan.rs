@@ -183,6 +183,7 @@ fn chunk_plan(
     Ok(Plan {
         steps,
         release_origin: None,
+        receiver: None,
     })
 }
 

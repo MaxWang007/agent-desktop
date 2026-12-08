@@ -1,3 +1,5 @@
+use crate::system::display::session_capabilities::SessionCapabilities;
+use crate::system::process::process_instance::same_run_opt;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -9,21 +11,21 @@ use agent_desktop_core::{
 };
 
 use self::launch_attach::{Decision, decide_plan};
-use self::launch_conclude::{FocusAnswer, conclude};
 use self::launch_observe::{POLL_INTERVAL, Spawned, find_owner, pids_of, running_of};
-use self::launch_search::Search;
+use self::launch_spawn::{ATTACH_READ_GRACE, is_window_unreadable};
+use self::launch_spawn::{FocusAnswer, conclude};
 use self::launch_spawn::{before_spawn, spawn, validate};
+use self::launch_target::Search;
 use self::launch_target::{Plan, resolve};
-use self::launch_unreadable::{ATTACH_READ_GRACE, is_window_unreadable};
 use super::SharedBus;
 use crate::system::app::app_alias::current_index;
 use crate::system::focus::focus_window::focus_window;
 use crate::system::process::liveness::{Liveness, liveness};
 use crate::system::process::process_facts;
 use crate::system::process::running_app::Running;
-use crate::system::process::web_family::WebFamily;
 use crate::system::registry::registry_frames::RootRead;
 use crate::system::window::window_ops::{require_complete_frames, windows_of_process};
+use crate::tree::properties::web_family::WebFamily;
 
 #[path = "launch_baseline.rs"]
 mod baseline;
@@ -60,7 +62,10 @@ fn same_window(
     windows.into_iter().find(|window| {
         window.id == expected.id
             && window.pid == expected.pid
-            && window.process_instance == expected.process_instance
+            && same_run_opt(
+                window.process_instance.as_deref(),
+                expected.process_instance.as_deref(),
+            )
     })
 }
 
@@ -119,7 +124,7 @@ struct Launch<'a> {
     bus: &'a SharedBus,
     id: &'a str,
     options: &'a LaunchOptions,
-    lease: Option<InteractionLease>,
+    lease: InteractionLease,
     deadline: Deadline,
 }
 
@@ -130,9 +135,12 @@ impl Launch<'_> {
         waits: bool,
         known: &HashSet<String>,
     ) -> Result<Option<WindowInfo>, AdapterError> {
-        self.wait_for_window(owner, waits, known, || {
-            windows_of_process(self.bus, owner.pid, self.deadline)
-        })
+        self.wait_for_window(owner, waits, known, || self.owner_windows(owner))
+    }
+
+    fn owner_windows(&self, owner: &Running) -> Result<(Vec<WindowInfo>, RootRead), AdapterError> {
+        let caps = SessionCapabilities::current();
+        windows_of_process(self.bus, &caps, owner.pid, self.deadline)
     }
 
     /// Reads the owner's windows until one is reported. `waits` is true for an
@@ -211,15 +219,9 @@ impl Launch<'_> {
     ) -> LaunchResult {
         let renderer = chromium_renderer(self.bus, owner.pid, self.deadline);
         let mut result = conclude(owner, window, self.options, arrival, |window| {
-            let lease = self.lease.as_ref().ok_or_else(|| {
-                AdapterError::new(ErrorCode::Internal, "The launch lease was released early")
-            })?;
-            let activation = focus_window(self.bus, window, lease)?;
+            let activation = focus_window(self.bus, window, &self.lease)?;
             Ok(FocusAnswer {
-                window: same_window(
-                    windows_of_process(self.bus, owner.pid, self.deadline),
-                    window,
-                ),
+                window: same_window(self.owner_windows(owner), window),
                 dispatched: activation.dispatched(),
             })
         });
@@ -349,7 +351,7 @@ pub(crate) fn launch_app(
         bus,
         id,
         options,
-        lease: Some(lease),
+        lease,
         deadline,
     };
     match decide_plan(
@@ -379,18 +381,9 @@ mod tests;
 mod window_tests;
 
 pub(super) mod desktop_entry;
-pub(crate) mod desktop_entry_traits;
 pub(super) mod desktop_exec;
 pub(super) mod desktop_lookup;
-pub(super) mod desktop_stamp;
-pub(super) mod indexed_entry;
 pub(super) mod launch_attach;
-mod launch_conclude;
-mod launch_handoff;
 pub(super) mod launch_observe;
-pub(crate) mod launch_sample;
-pub(crate) mod launch_search;
 mod launch_spawn;
-pub(crate) mod launch_step;
 pub(super) mod launch_target;
-mod launch_unreadable;

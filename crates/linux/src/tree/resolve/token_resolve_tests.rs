@@ -1,7 +1,7 @@
 use agent_desktop_core::refs::ref_identity::tagged_element_token;
 use agent_desktop_core::{AdapterError, DeliverySemantics, ErrorCode, RefEntry};
 
-use crate::tree::resolve::resolve_fake::{FRAME_PATH, Fake, deadline, node};
+use crate::tree::resolve::resolve_fake::{FRAME_PATH, Fake, RoleAnswer, deadline, node};
 use crate::tree::resolve::{Source, resolve};
 use crate::tree::vocabulary::role_numbers::{LIST, LIST_ITEM, PANEL, PUSH_BUTTON};
 
@@ -59,6 +59,9 @@ fn a_row_moved_out_of_its_list_is_stale_at_that_link() {
     let mut fake = window();
     let entry = token_entry(&fake, "/row1");
     fake.nodes.get_mut("/files").expect("list").children.clear();
+    fake.faults
+        .role_answers
+        .insert("/row1".to_owned(), RoleAnswer::Answers);
     let error = resolve(&mut fake, &entry, deadline()).expect_err("refused");
     assert_eq!(error.code, ErrorCode::StaleRef);
     assert_eq!(reason(&error), ("chain", Some(2)));
@@ -181,4 +184,121 @@ fn a_ref_with_no_token_or_an_undecodable_token_is_refused_without_a_read() {
     assert_eq!(reason(&error), ("token_format", None));
     assert_eq!(fake.reads.gate, 0);
     assert_eq!(fake.reads.levels, 0);
+}
+
+fn unlist(fake: &mut Fake, depth: usize) {
+    let (parent, child) = [(FRAME_PATH, "/files"), ("/files", "/row1")][depth - 1];
+    fake.nodes
+        .get_mut(parent)
+        .expect("parent")
+        .children
+        .retain(|path| path != child);
+}
+
+fn missing_link_answer(
+    depth: usize,
+    prepare: impl FnOnce(&mut Fake, &str),
+) -> (String, Option<u64>) {
+    let mut fake = window();
+    let entry = token_entry(&fake, "/row1");
+    unlist(&mut fake, depth);
+    let missing = ["/files", "/row1"][depth - 1];
+    prepare(&mut fake, missing);
+    let error = resolve(&mut fake, &entry, deadline()).expect_err("refused");
+    assert_eq!(error.code, ErrorCode::StaleRef);
+    let (reason, depth) = reason(&error);
+    (reason.to_owned(), depth)
+}
+
+#[test]
+fn a_gone_element_missing_from_a_fresh_parent_listing_emits_the_dead_marker_at_every_depth() {
+    for depth in [1, 2] {
+        let answer = missing_link_answer(depth, |_, _| {});
+        assert_eq!(
+            answer,
+            ("dead".to_owned(), Some(depth as u64)),
+            "depth {depth}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_element_that_still_answers_or_cannot_be_asked_keeps_the_chain_break() {
+    for depth in [1, 2] {
+        for role in [RoleAnswer::Answers, RoleAnswer::Faulted] {
+            let answer = missing_link_answer(depth, |fake, path| {
+                fake.faults.role_answers.insert(path.to_owned(), role);
+            });
+            assert_eq!(answer, ("chain".to_owned(), Some(depth as u64)));
+        }
+    }
+}
+
+#[test]
+fn a_changed_bus_instance_or_replaced_owner_withholds_the_dead_marker() {
+    for depth in [1, 2] {
+        let moved = missing_link_answer(depth, |fake, _| {
+            fake.faults.guid_changes_after_role = Some("another-bus".to_owned());
+        });
+        assert_eq!(moved, ("chain".to_owned(), Some(depth as u64)));
+        let replaced = missing_link_answer(depth, |fake, _| {
+            fake.faults.recheck_error =
+                Some(crate::tree::resolve::resolve_errors::window_replaced());
+        });
+        assert_eq!(replaced, ("chain".to_owned(), Some(depth as u64)));
+    }
+}
+
+#[test]
+fn a_closed_window_is_never_a_dead_marker_even_when_its_role_call_fails() {
+    let mut fake = window();
+    let entry = token_entry(&fake, "/ok1");
+    fake.nodes
+        .get_mut(crate::system::REGISTRY_ROOT_PATH)
+        .expect("root")
+        .children
+        .clear();
+    let error = resolve(&mut fake, &entry, deadline()).expect_err("refused");
+    assert_eq!(reason(&error), ("chain", Some(0)));
+}
+
+#[test]
+fn a_timeout_on_the_parents_child_list_is_no_marker_and_stays_a_timeout() {
+    for (parent, depth) in [("/files", 2), (FRAME_PATH, 1)] {
+        let mut fake = window();
+        let entry = token_entry(&fake, "/row1");
+        unlist(&mut fake, depth);
+        fake.faults
+            .level_errors
+            .insert(parent.to_owned(), AdapterError::timeout("slow"));
+        let error = resolve(&mut fake, &entry, deadline()).expect_err("refused");
+        assert_eq!(error.code, ErrorCode::Timeout);
+        assert!(error.details.as_ref().is_none_or(|d| d["reason"] != "dead"));
+    }
+}
+
+fn nameless_row(text: &str) -> crate::tree::ObservedRead {
+    let mut read = node(LIST_ITEM, "", 800, 20);
+    read.content = Some(text.to_owned());
+    read
+}
+
+#[test]
+fn r4a_a_nameless_row_recycled_to_another_item_is_stale() {
+    let mut fake = window();
+    fake.nodes.get_mut("/row1").expect("row").read = nameless_row("Item 001");
+    let entry = token_entry(&fake, "/row1");
+    fake.nodes.get_mut("/row1").expect("row").read = nameless_row("Item 248");
+    let error = resolve(&mut fake, &entry, deadline()).expect_err("refused");
+    assert_eq!(error.code, ErrorCode::StaleRef);
+    assert_eq!(reason(&error), ("identity", None));
+}
+
+#[test]
+fn a_nameless_row_still_showing_its_item_resolves() {
+    let mut fake = window();
+    fake.nodes.get_mut("/row1").expect("row").read = nameless_row("Item 001");
+    let entry = token_entry(&fake, "/row1");
+    let element = resolve(&mut fake, &entry, deadline()).expect("resolves");
+    assert_eq!(element.path(), "/row1");
 }

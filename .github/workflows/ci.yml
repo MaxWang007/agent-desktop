@@ -37,6 +37,7 @@ jobs:
           PYTHONPYCACHEPREFIX=/tmp/agent-desktop-pycache python3 -m py_compile tests/e2e/*.py tests/e2e-linux/runner/*.py tests/e2e-linux/test_*.py tests/e2e-linux/scenarios/*.py
           PYTHONPYCACHEPREFIX=/tmp/agent-desktop-pycache python3 -m unittest discover -s tests/e2e -p 'test_*.py'
           AGENT_DESKTOP_E2E_SKIP_LIVE=1 PYTHONPYCACHEPREFIX=/tmp/agent-desktop-pycache python3 -I -m unittest discover -s tests/e2e-linux -p 'test_*.py'
+          python3 -I -B scripts/check_linux_findings_test.py
           python3 scripts/check-linux-findings.py
           shellcheck -x -e SC2034,SC2154 tests/real-apps/numbers-sheets.sh
           PYTHONPYCACHEPREFIX=/tmp/agent-desktop-pycache python3 -m unittest discover -s tests/real-apps -p '*_test.py'
@@ -336,6 +337,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 xvfb
 
+      - name: Self-test the Linux probe gate
+        run: python3 scripts/linux_probe_gate.py --self-test
+
       - name: Cache cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -363,6 +367,11 @@ jobs:
           fi
           echo "OK: core crate has no platform or async-bus dependencies on normal, build, or dev edges"
 
+      - name: Wayland backend feature gate
+        run: |
+          bash scripts/check-wayland-backend-features-selftest.sh
+          bash scripts/check-wayland-backend-features.sh
+
       - name: Clippy
         run: cargo clippy --locked -p agent-desktop-core -p agent-desktop-linux -p agent-desktop -p agent-desktop-ffi --all-targets -- -D warnings
 
@@ -385,6 +394,28 @@ jobs:
 
       - name: Build Linux clipboard owner helper
         run: cargo build --locked --release -p agent-desktop-linux --bins
+
+      - name: Linux ELF gates (NEEDED set, size)
+        run: |
+          set -euo pipefail
+          SUMMARY=""
+          for FILE in agent-desktop agent-desktop-linux-clipboard-owner; do
+            PATH_TO="target/release/${FILE}"
+            readelf -d "${PATH_TO}" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort > "${RUNNER_TEMP}/${FILE}.needed"
+            awk -v section="[${FILE}]" '$0 == section { on = 1; next } /^\[/ { on = 0 } on && NF' tests/fixtures/linux-elf-needed.txt | sort > "${RUNNER_TEMP}/${FILE}.baseline"
+            if grep -q '^PLACEHOLDER' "${RUNNER_TEMP}/${FILE}.baseline" || [ ! -s "${RUNNER_TEMP}/${FILE}.baseline" ]; then
+              echo "FAIL: tests/fixtures/linux-elf-needed.txt has no recorded NEEDED set for ${FILE}"
+              cat "${RUNNER_TEMP}/${FILE}.needed"
+              exit 1
+            fi
+            if ! diff -u "${RUNNER_TEMP}/${FILE}.baseline" "${RUNNER_TEMP}/${FILE}.needed"; then
+              echo "FAIL: ${FILE} NEEDED set differs from tests/fixtures/linux-elf-needed.txt"
+              exit 1
+            fi
+            SUMMARY="${SUMMARY}${FILE} $(stat -c%s "${PATH_TO}") bytes, needs $(tr '\n' ' ' < "${RUNNER_TEMP}/${FILE}.needed")| "
+          done
+          echo "Linux ELF summary: ${SUMMARY}(release.yml checks the glibc floor on the ubuntu:22.04 build)"
+          echo "Linux ELF summary: ${SUMMARY}(release.yml checks the glibc floor on the ubuntu:22.04 build)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: glibc floor gate self-test
         run: scripts/check-elf-glibc-floor-selftest.sh

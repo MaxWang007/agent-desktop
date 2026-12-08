@@ -3,9 +3,9 @@ use std::cell::Cell;
 use agent_desktop_core::{AdapterError, Deadline, DeliverySemantics, ErrorCode};
 
 use super::{Landmark, Located, UNREAD_RETRIES, locate_in, locate_settled};
-use crate::system::shell::anchor::Anchor;
 use crate::system::shell::fake_tree::MENU;
 use crate::system::shell::fake_tree::{FakeTree, PANEL, WINDOW, at, gnome_shell};
+use crate::system::shell::kinds::Anchor;
 use crate::system::shell::light::{Light, Nodes};
 use crate::tree::AtspiElement;
 use crate::tree::vocabulary::role_numbers::{LABEL, PUSH_BUTTON, TOGGLE_BUTTON};

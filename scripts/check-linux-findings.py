@@ -7,12 +7,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STACKS = {"dbus", "gi-atspi", "tool"}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from linux_probe_gate import KNOWN_PROBES  # noqa: E402
+STACKS = {"dbus", "gi-atspi", "tool", "x11", "wayland"}
 SCOPES = {"api-contract", "app", "box"}
 VERDICT = re.compile(r"(CONFIRMS|CONTRADICTS|NEW-EDGE|DEFERRED)(?: \([^()]*\))?")
-ROW = re.compile(r"^\|\s*(L\d+-\d+)\s*\|")
+ROW = re.compile(r"^\|\s*((?:L\d+-\d+)|(?:P\d+-\d+))\s*\|")
 SEPARATOR = re.compile(r"^\|[\s:|-]*-[\s:|-]*\|?\s*$")
-CLOSURE = re.compile(r"closure:\s*3\.(?:1[0-5]|[0-9])(?:\.\d+)?(?!\d)")
+CLOSURE = re.compile(r"closure:\s*(?:3\.(?:1[0-5]|[0-9])(?:\.\d+)?|U(?:2[0-8]|1[0-9]|[1-9]))(?!\d)")
 IDENTITY = [
     (re.compile(r"/home/\w+"), "home path"),
     (re.compile(r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?![\d])"), "tailnet address"),
@@ -22,7 +24,7 @@ IDENTITY = [
 
 
 def split_cells(row):
-    cells, current, in_code, escaped = [], [], False, False
+    cells, current, escaped = [], [], False
     for char in row.strip():
         if escaped:
             current.append(char)
@@ -30,10 +32,7 @@ def split_cells(row):
         elif char == "\\":
             current.append(char)
             escaped = True
-        elif char == "`":
-            in_code = not in_code
-            current.append(char)
-        elif char == "|" and not in_code:
+        elif char == "|":
             cells.append("".join(current).strip())
             current = []
         else:
@@ -48,14 +47,14 @@ def check_row(cells):
     _, _, stack, scope, _, _, verdict, action = cells
     problems = []
     if not stack or set(stack.split(" + ")) - STACKS:
-        problems.append(f"stack {stack!r} is not dbus, gi-atspi, tool or a ' + ' combination")
+        problems.append(f"stack {stack!r} is not dbus, gi-atspi, tool, x11, wayland or a ' + ' combination")
     if scope not in SCOPES:
         problems.append(f"scope {scope!r} is not api-contract, app or box")
     match = VERDICT.fullmatch(verdict)
     if not match:
         problems.append(f"verdict {verdict!r} is not CONFIRMS, CONTRADICTS, NEW-EDGE or DEFERRED, optionally with one parenthetical note")
     if match and match.group(1) == "DEFERRED" and not ("needs:" in action and CLOSURE.search(action)):
-        problems.append("DEFERRED action needs 'needs:' and 'closure: 3.<n>'")
+        problems.append("DEFERRED action needs 'needs:' and 'closure: 3.<n>' or 'closure: U<n>'")
     return problems
 
 
@@ -71,7 +70,7 @@ def table_rows(text):
         elif match := ROW.match(line):
             rows.append((match.group(1), split_cells(line)))
         else:
-            invalid.append((f"line {number}", "findings row without a valid L<n>-<n> id"))
+            invalid.append((f"line {number}", "findings row without a valid L<n>-<n> or P<n>-<n> id"))
     return rows, invalid
 
 
@@ -103,6 +102,8 @@ def main():
         if row_id in seen:
             violations.append((row_id, "duplicate id"))
         seen.add(row_id)
+        if row_id.startswith("P") and row_id.split("-")[0] not in KNOWN_PROBES:
+            violations.append((row_id, "probe id is not mapped in linux_probe_gate.py"))
         violations += [(row_id, p) for p in check_row(cells)]
     violations += [(args.ledger.name, p) for p in identity_problems(text)]
     for where, problem in violations:

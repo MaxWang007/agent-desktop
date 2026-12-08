@@ -4,7 +4,7 @@ fn running(pid: u32) -> Running {
     Running {
         executable: None,
         pid,
-        instance: format!("boot:{pid}"),
+        instance: format!("0123456789abcdef0123456789abcdef:{pid}"),
         name: "tool".to_owned(),
     }
 }

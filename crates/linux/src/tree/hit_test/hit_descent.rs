@@ -1,7 +1,7 @@
 use agent_desktop_core::{AdapterError, Deadline, DeliverySemantics, ErrorCode};
 
-use super::hit_guard::{admits, has_no_geometry};
 use super::hit_verdict::Landing;
+use crate::tree::placement::extents::{admits, has_no_geometry};
 use crate::tree::{AtspiElement, Extents};
 
 mod bus_nodes;
@@ -50,7 +50,7 @@ pub(crate) trait NodeSource {
 }
 
 pub(crate) fn same(a: &AtspiElement, b: &AtspiElement) -> bool {
-    a.bus_name() == b.bus_name() && a.path() == b.path()
+    a.same_object(b)
 }
 
 /// Follows point queries from the window. `None` means no verified landing;

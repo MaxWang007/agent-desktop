@@ -9,15 +9,16 @@
 //! so a saved path to it resolves with `GetChildAtIndex`.
 
 use agent_desktop_core::AdapterError;
-use futures_util::stream::{self, StreamExt};
 use zbus::Connection;
 
-use super::child_list::{CHILD_LIST_LIMIT, child_at_index, exceeds, read_listing};
-use super::table_view::{TABLE_INTERFACE, read_table_view};
+use super::child_list::{CHILD_LIST_LIMIT, child_at_index, collect_bounded, exceeds, read_listing};
+use super::table_view::read_table_view;
 use crate::system::ACCESSIBLE_INTERFACE;
-use crate::tree::properties::liveness::Liveness;
+use crate::tree::interfaces::TABLE_INTERFACE;
+use crate::tree::properties::absence::Liveness;
+use crate::tree::properties::interface_reads::get_interfaces;
 use crate::tree::properties::node_read::{
-    CHILD_COUNT, COMPONENT_INTERFACE, call, count_value, deserialize, field, get_one,
+    CHILD_COUNT, COMPONENT_INTERFACE, call, count_value, field, get_one,
 };
 use crate::tree::{AtspiElement, ChildAddress, Field, NodeProperties};
 
@@ -190,6 +191,16 @@ pub(crate) async fn is_child_at_own_index(
     parent: &AtspiElement,
     node: &AtspiElement,
 ) -> Result<bool, AdapterError> {
+    Ok(child_at_own_index(connection, parent, node)
+        .await?
+        .is_some_and(|(bus, path)| bus == node.bus_name() && path == node.path()))
+}
+
+pub(crate) async fn child_at_own_index(
+    connection: &Connection,
+    parent: &AtspiElement,
+    node: &AtspiElement,
+) -> Result<Option<ChildAddress>, AdapterError> {
     let reply = call(
         connection,
         node,
@@ -203,10 +214,9 @@ pub(crate) async fn is_child_at_own_index(
         .and_then(|reply| reply.body().deserialize::<i32>().ok())
         .and_then(|index| usize::try_from(index).ok())
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let child = child_at_index(connection, parent, index).await?;
-    Ok(child.is_some_and(|(bus, path)| bus == node.bus_name() && path == node.path()))
+    child_at_index(connection, parent, index).await
 }
 
 /// The interface names of an object, as one `GetInterfaces` call gives them.
@@ -215,15 +225,7 @@ pub(in crate::tree) async fn read_interfaces(
     element: &AtspiElement,
     liveness: Liveness,
 ) -> Result<Field<Vec<String>>, AdapterError> {
-    let reply = call(
-        connection,
-        element,
-        ACCESSIBLE_INTERFACE,
-        "GetInterfaces",
-        &(),
-    )
-    .await;
-    field(deserialize::<Vec<String>>(reply), liveness)
+    field(get_interfaces(connection, element).await, liveness)
 }
 
 async fn interface_names(
@@ -250,11 +252,11 @@ async fn leading_children(
     limit: usize,
 ) -> Result<ChildView, AdapterError> {
     let wanted = usize::try_from(reported).map_or(limit, |count| count.min(limit));
-    let reads: Vec<Result<Option<ChildAddress>, AdapterError>> =
-        stream::iter((0..wanted).map(|index| child_at_index(connection, element, index)))
-            .buffered(CHILDREN_IN_FLIGHT)
-            .collect()
-            .await;
+    let reads: Vec<Result<Option<ChildAddress>, AdapterError>> = collect_bounded(
+        CHILDREN_IN_FLIGHT,
+        (0..wanted).map(|index| child_at_index(connection, element, index)),
+    )
+    .await;
     let mut children = Vec::new();
     let mut positions = Vec::new();
     for (index, read) in reads.into_iter().enumerate() {

@@ -134,7 +134,7 @@ fn run_actions(bulk: BulkBehavior, count: i32, names_hang: bool) -> ActionRun {
         &client.unwrap(),
         &crate::tree::AtspiElement::new(":1.1", "/node", 1),
         &listed(&[ACTION_INTERFACE]),
-        crate::tree::properties::liveness::Liveness::Alive,
+        crate::tree::properties::absence::Liveness::Alive,
     ))
     .unwrap();
     ActionRun {

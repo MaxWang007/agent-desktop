@@ -1,19 +1,17 @@
-use crate::system::launch::launch_sample::Sample;
-use crate::system::launch::launch_step::Step;
+use super::baseline::{Baseline, Resident, capture, same_executable};
+use super::launch_attach::{Step, matches};
+use super::launch_target::Plan;
+use crate::system::SharedBus;
+use crate::system::launch::launch_attach::Sample;
+use crate::system::process::running_app::Running;
+use crate::system::registry::Registry;
+use agent_desktop_core::{
+    AdapterError, Deadline, DeliverySemantics, ErrorCode, ProcessId, app_name_matches,
+};
 use std::collections::HashSet;
 use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
-
-use agent_desktop_core::{AdapterError, Deadline, DeliverySemantics, ErrorCode, ProcessId};
-
-use super::baseline::Baseline;
-use super::launch_attach::matches;
-use super::launch_handoff;
-use super::launch_target::Plan;
-use crate::system::SharedBus;
-use crate::system::process::running_app::Running;
-use crate::system::registry::Registry;
 
 pub(in crate::system) const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const POLL_LIMIT: Duration = Duration::from_millis(250);
@@ -125,10 +123,6 @@ impl Spawned {
         }
     }
 
-    fn failure(&self, status: ExitStatus) -> AdapterError {
-        failed(status, &self.identifier)
-    }
-
     fn state(&mut self) -> Option<ExitStatus> {
         self.child
             .as_mut()
@@ -231,7 +225,7 @@ pub(super) fn find_owner(
             && matches!(next, Step::Wait | Step::Failed(_))
         {
             let exited = *exited_at.get_or_insert_with(Instant::now);
-            next = launch_handoff::observe(bus, before, &apps, &plan.aliases, deadline);
+            next = observe_handoff(bus, before, &apps, &plan.aliases, deadline);
             if next == Step::Wait && handoff_unresolved(exited, Instant::now(), expired) {
                 return Ok(None);
             }
@@ -239,7 +233,7 @@ pub(super) fn find_owner(
         match next {
             Step::Owner(owner) => return Ok(Some(owner)),
             Step::Ambiguous(pids) => return Err(ambiguous(&pids, &identifier)),
-            Step::Failed(status) => return Err(spawned.failure(status)),
+            Step::Failed(status) => return Err(failed(status, &identifier)),
             Step::Wait if expired => return Ok(None),
             Step::Wait => {}
         }
@@ -248,6 +242,97 @@ pub(super) fn find_owner(
     }
 }
 
+fn select_owner(
+    before: &[Resident],
+    after: &[(Running, HashSet<String>)],
+    requested: &[String],
+) -> Step {
+    let mut owners = after.iter().filter_map(|(owner, windows)| {
+        before.iter().find_map(|resident| {
+            (resident.owner.identity() == owner.identity()
+                && windows.iter().any(|id| !resident.windows.contains(id)))
+            .then_some(owner)
+        })
+    });
+    match (owners.next(), owners.next()) {
+        (None, _) => forwarded_resident(before, after, requested),
+        (Some(owner), None) => Step::Owner(owner.clone()),
+        (Some(first), Some(second)) => Step::Ambiguous(
+            [first.pid, second.pid]
+                .into_iter()
+                .chain(owners.map(|owner| owner.pid))
+                .collect(),
+        ),
+    }
+}
+
+/// The launcher exited cleanly without a window of its own: it forwarded to a
+/// single-instance application that was already running and only raised its
+/// existing window, so no window id is new. When exactly one resident of the
+/// executable is still running and it answers to a name the launch resolved
+/// to, it is the instance the launch reached; several residents, none, or a
+/// resident the request does not name stay unproven, because the executable
+/// path alone never proves the forward arrived.
+fn forwarded_resident(
+    before: &[Resident],
+    after: &[(Running, HashSet<String>)],
+    requested: &[String],
+) -> Step {
+    let mut residents = after.iter().filter(|(owner, _)| {
+        before
+            .iter()
+            .any(|resident| resident.owner.identity() == owner.identity())
+    });
+    match (residents.next(), residents.next()) {
+        (Some((owner, _)), None) => {
+            let named = before
+                .iter()
+                .find(|resident| resident.owner.identity() == owner.identity())
+                .is_some_and(|resident| shares_identity(&resident.aliases, requested));
+            if named {
+                Step::Owner(owner.clone())
+            } else {
+                Step::Wait
+            }
+        }
+        _ => Step::Wait,
+    }
+}
+
+fn shares_identity(aliases: &[String], requested: &[String]) -> bool {
+    aliases
+        .iter()
+        .any(|alias| requested.iter().any(|want| app_name_matches(alias, want)))
+}
+
+pub(super) fn observe_handoff(
+    bus: &SharedBus,
+    baseline: &Baseline,
+    apps: &[Running],
+    requested: &[String],
+    deadline: Deadline,
+) -> Step {
+    let after: Vec<_> = apps
+        .iter()
+        .filter(|app| {
+            baseline.residents.iter().any(|resident| {
+                resident.owner.identity() == app.identity()
+                    && same_executable(resident.owner.executable.as_ref(), app)
+            })
+        })
+        .filter_map(|owner| {
+            capture(bus, owner, deadline)
+                .ok()
+                .map(|windows| (owner.clone(), windows))
+        })
+        .collect();
+    select_owner(&baseline.residents, &after, requested)
+}
+
 #[cfg(test)]
 #[path = "launch_observe_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "launch_handoff_tests.rs"]
+mod launch_handoff_tests;

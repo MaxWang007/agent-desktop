@@ -6,7 +6,7 @@ fn facts(comm: &str, exe: Option<&str>) -> ProcessFacts {
         executable: None,
         comm: comm.to_owned(),
         exe_basename: exe.map(str::to_owned),
-        instance: "boot:1".to_owned(),
+        instance: "0123456789abcdef0123456789abcdef:1".to_owned(),
     }
 }
 

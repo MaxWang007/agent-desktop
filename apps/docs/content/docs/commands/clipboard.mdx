@@ -80,7 +80,7 @@ Without `--stdin`, one call writes one representation: `--file-url` wins over `-
 }
 ```
 
-macOS reads the content back and reports `delivered_verified`; Windows and Linux report `delivered_unverified`, so confirm with `clipboard-get`. On Linux X11, a helper process (`agent-desktop-linux-clipboard-owner`) keeps serving the content after the command exits; without it beside the binary, the command returns `PLATFORM_NOT_SUPPORTED`. Errors: `INVALID_ARGS` for a bad `--image` or a missing `--file-url` path, and `TIMEOUT` with `lock_timeout` when another agent holds the input lock.
+macOS reads the content back and reports `delivered_verified`; Windows and Linux report `delivered_unverified`, so confirm with `clipboard-get`. On Linux X11, a helper process (`agent-desktop-linux-clipboard-owner`) keeps serving the content after the command exits; without it beside the binary, the command returns `PLATFORM_NOT_SUPPORTED`. On Linux, a read-back that does not see the new content returns `APP_UNRESPONSIVE` with `delivered_unverified`. The read-back compares the bytes of one type: on X11 the first one written (`UTF8_STRING` for text, `image/png`, or `text/uri-list` for files), and on Wayland the written type. The other X11 types are checked only as offered. On X11 the new helper then keeps running, because it may hold the clipboard, and the next `clipboard-set` or `clipboard-clear` stops it; earlier helpers are stopped either way. Errors: `INVALID_ARGS` for a bad `--image` or a missing `--file-url` path, and `TIMEOUT` with `lock_timeout` when another agent holds the input lock.
 
 ## clipboard-clear
 

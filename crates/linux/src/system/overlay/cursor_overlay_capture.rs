@@ -4,6 +4,7 @@ use x11rb::protocol::xproto::{ConnectionExt, MapState, Window};
 use x11rb::rust_connection::RustConnection;
 
 use super::{checked, connect, error, is_overlay, replied};
+use crate::system::overlay::renderer::client;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::ErrorKind;
 
@@ -56,12 +57,43 @@ impl Drop for Hidden {
     }
 }
 
+/// The renderer of the display while it holds its windows away for a
+/// capture. Dropping it releases the hold; a renderer that never hears the
+/// release maps its windows again at the bound by itself.
+struct HeldRenderer {
+    display: String,
+    deadline: Deadline,
+    held: bool,
+}
+
+impl HeldRenderer {
+    fn take(display: &str, deadline: Deadline) -> Self {
+        let bound = deadline.remaining();
+        let held = client::hold_for_capture(display, bound, deadline).unwrap_or(true);
+        Self {
+            display: display.to_owned(),
+            deadline,
+            held,
+        }
+    }
+}
+
+impl Drop for HeldRenderer {
+    fn drop(&mut self) {
+        if self.held {
+            let release = Deadline::detached_after(1_000).unwrap_or(self.deadline);
+            client::release_capture(&self.display, release);
+        }
+    }
+}
+
 pub(crate) fn with_hidden<T>(
     display: &str,
     deadline: Deadline,
     capture: impl FnOnce() -> Result<T, AdapterError>,
 ) -> Result<T, AdapterError> {
     let _lock = super::exclusive(deadline, "cursor overlay capture")?;
+    let renderer = HeldRenderer::take(display, deadline);
     let display = display.to_owned();
     let (ready, readiness) = std::sync::mpsc::channel();
     let (resume, resumed) = std::sync::mpsc::channel::<()>();
@@ -92,6 +124,7 @@ pub(crate) fn with_hidden<T>(
         }
     }
     let result = capture();
+    drop(renderer);
     drop(resume);
     let cleanup = Deadline::detached_after(1_500)?;
     worker.finish(cleanup).ok_or_else(|| {

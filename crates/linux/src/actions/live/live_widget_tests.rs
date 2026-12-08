@@ -10,13 +10,13 @@ use super::live_widget_scripts::{
     BROWSER_PAGE, GTK3_WIDGETS, GTK4_WIDGETS, QT_MAIN, QT_PLAIN, QT_WIDGETS,
 };
 use crate::LinuxAdapter;
-use crate::system::window::window_id;
+use crate::system::bus::window_id;
 use crate::tree::capabilities::text_selection::{read_caret_and_selection, read_selection};
 use crate::tree::test_support::live_launch::{Launched, nonce};
 use crate::tree::vocabulary::role_numbers::{
     CHECK_BOX, CHECK_MENU_ITEM, COMBO_BOX, LIST, PUSH_BUTTON,
 };
-use crate::tree::vocabulary::state_bits::{CHECKED, SELECTED};
+use crate::tree::vocabulary::states::{CHECKED, SELECTED};
 
 const ALL: [Toolkit; 3] = [Toolkit::Gtk3, Toolkit::Gtk4, Toolkit::Qt];
 const BROWSER_SECONDS: u64 = 90;

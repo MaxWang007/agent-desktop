@@ -9,16 +9,14 @@ use agent_desktop_core::{
 use super::display::select;
 use super::wayland_crop::{crop_png, pixel_rect};
 use super::wayland_file::{path_of_uri, take_file};
-use super::wayland_portal_bus::connect;
-use super::wayland_portal_call::{PortalWire, screenshot_uri};
+use super::wayland_portal_call::screenshot_uri;
 
-type Connect<'a> = &'a dyn Fn(Deadline) -> Result<Box<dyn PortalWire>, AdapterError>;
 type Displays<'a> = &'a dyn Fn(Deadline) -> Result<Vec<DisplayInfo>, AdapterError>;
 
-fn window_unsupported() -> AdapterError {
+pub(crate) fn window_unsupported() -> AdapterError {
     AdapterError::new(
         ErrorCode::PlatformNotSupported,
-        "A single window cannot be captured on a Wayland session",
+        "A single window cannot be captured on a Wayland session: the compositor offers no authoritative join between a toplevel and its accessibility frame",
     )
     .with_suggestion("Capture the screen instead, or run the application in an X11 session")
 }
@@ -69,7 +67,6 @@ fn image_of(bytes: Vec<u8>) -> Result<ImageBuffer, AdapterError> {
 pub(crate) fn capture_with(
     target: &ScreenshotTarget,
     deadline: Deadline,
-    connect: Connect<'_>,
     roots: &[PathBuf],
     displays: Displays<'_>,
 ) -> Result<ImageBuffer, AdapterError> {
@@ -91,8 +88,7 @@ pub(crate) fn capture_with(
         ScreenshotTarget::ExactWindow(_) => return Err(window_unsupported()),
     };
     let started = SystemTime::now();
-    let wire = connect(deadline)?;
-    let uri = screenshot_uri(wire.as_ref(), &token(), deadline)?;
+    let uri = screenshot_uri(&token(), deadline)?;
     let path = path_of_uri(&uri)?;
     let uid = rustix::process::getuid().as_raw();
     let whole = image_of(take_file(&path, roots, uid, started)?)?;
@@ -119,7 +115,6 @@ pub(crate) fn capture_wayland(
     capture_with(
         target,
         deadline,
-        &connect,
         &allowed_directories(),
         &crate::system::list_wayland_displays,
     )

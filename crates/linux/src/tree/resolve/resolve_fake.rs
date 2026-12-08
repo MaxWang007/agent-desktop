@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use agent_desktop_core::{AdapterError, Deadline, LocatorEvidence, RefEntry};
 
 use super::path_descent::level_of;
-use crate::system::window::window_id;
+use crate::system::bus::window_id;
 use crate::tree::element::ancestry;
 use crate::tree::observe::node_evidence::evidence_for;
 use crate::tree::observe::projection::project_node;
@@ -34,6 +34,19 @@ pub(in crate::tree) struct Reads {
     pub(in crate::tree) gate: usize,
     pub(in crate::tree) levels: usize,
     pub(in crate::tree) evidence: usize,
+    pub(in crate::tree) destroyed: usize,
+}
+
+/// What a node that its parent no longer lists answers: `GetRole` fails as a
+/// gone object, answers as a live one, faults, or answers while the name and
+/// state set read as a destroyed GTK3 object's.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::tree) enum RoleAnswer {
+    #[default]
+    ObjectGone,
+    Answers,
+    Faulted,
+    Destroyed,
 }
 
 /// The reads a test makes fail, by kind or by node path.
@@ -43,6 +56,8 @@ pub(in crate::tree) struct Faults {
     pub(in crate::tree) recheck_error: Option<AdapterError>,
     pub(in crate::tree) level_errors: HashMap<String, AdapterError>,
     pub(in crate::tree) evidence_errors: HashMap<String, AdapterError>,
+    pub(in crate::tree) role_answers: HashMap<String, RoleAnswer>,
+    pub(in crate::tree) guid_changes_after_role: Option<String>,
 }
 
 pub(in crate::tree) struct Fake {
@@ -296,6 +311,24 @@ impl Source for Fake {
         let mut read = self.nodes[element.path()].read.clone();
         read.node = self.raw(element);
         Ok(evidence_for(&read, element, &self.guid))
+    }
+
+    fn role_shows_gone(&mut self, element: &AtspiElement) -> bool {
+        let answer = self
+            .faults
+            .role_answers
+            .get(element.path())
+            .copied()
+            .unwrap_or_default();
+        if let Some(guid) = self.faults.guid_changes_after_role.take() {
+            self.guid = guid;
+        }
+        answer == RoleAnswer::ObjectGone
+    }
+
+    fn reads_as_destroyed(&mut self, element: &AtspiElement) -> bool {
+        self.reads.destroyed += 1;
+        self.faults.role_answers.get(element.path()) == Some(&RoleAnswer::Destroyed)
     }
 
     fn stopped_app(&mut self, _pid: u32) -> Option<String> {

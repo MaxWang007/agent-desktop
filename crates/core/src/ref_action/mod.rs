@@ -6,7 +6,7 @@ use crate::ref_action::ref_action_context::RefActionContext;
 use crate::ref_action::ref_action_wait_support::{
     note_preparatory_scroll, note_scroll_if, require_route_before_scroll, trace_scroll_error,
 };
-use crate::refs::{RefEntry, resolve_saved_ref::resolve_saved_ref};
+use crate::refs::{RefEntry, ref_landing::RefLanding};
 use crate::{AdapterError, AppError, actionability};
 use serde_json::json;
 
@@ -20,6 +20,8 @@ pub(crate) mod ref_action_poll;
 pub(crate) mod ref_action_poll_state;
 pub(crate) mod ref_action_resolve;
 pub(crate) mod ref_action_single;
+#[cfg(test)]
+pub(crate) mod ref_action_test_support;
 pub(crate) mod ref_action_wait;
 pub(crate) mod ref_action_wait_context;
 pub(crate) mod ref_action_wait_evidence;
@@ -80,10 +82,18 @@ pub(crate) fn dispatch_resolved_landing(
         target.entry.process.identity().ok_or_else(|| {
             AdapterError::stale_ref_because("target process instance is unavailable")
         })?;
-    let mut handle = ref_action_resolve::resolve_for_dispatch(&target, resolved, lease)?;
+    let (mut handle, mut landing) =
+        ref_action_resolve::resolve_for_dispatch(&target, resolved, lease)?;
     crate::ref_action::ref_action_wait_support::trace_resolve_ok(target.context, target.ref_id);
+    let proof_entry =
+        (landing == RefLanding::Replacement).then(|| capture_proof_entry(target.entry));
+    let target = match proof_entry.as_ref() {
+        Some(entry) => target.with_entry(entry),
+        None => target,
+    };
     let initial_target = ResolvedRefAction::new(target, &handle);
     let mut scrolled = false;
+    let mut recovered_proof_entry = None;
     let preflight = match stable_preflight(&initial_target, &request) {
         Ok(preflight) => preflight,
         Err(error) => {
@@ -117,9 +127,18 @@ pub(crate) fn dispatch_resolved_landing(
             handle = match recovered {
                 Some(handle) => handle,
                 None => {
-                    resolve_saved_ref(target.adapter, target.entry, target.deadline, Some(lease))
-                        .map_err(note_preparatory_scroll)?
+                    let (handle, again) = ref_action_resolve::resolve_again(&target, lease)
+                        .map_err(note_preparatory_scroll)?;
+                    if again == RefLanding::Replacement {
+                        landing = again;
+                        recovered_proof_entry = Some(capture_proof_entry(target.entry));
+                    }
+                    handle
                 }
+            };
+            let target = match recovered_proof_entry.as_ref() {
+                Some(entry) => target.with_entry(entry),
+                None => target,
             };
             let scrolled_target = ResolvedRefAction::new(target, &handle);
             stable_preflight(&scrolled_target, &request)
@@ -132,6 +151,10 @@ pub(crate) fn dispatch_resolved_landing(
     request = request
         .with_verified_point(preflight.verified_point.clone())
         .with_expected_process(expected_process.clone());
+    let target = match recovered_proof_entry.as_ref() {
+        Some(entry) => target.with_entry(entry),
+        None => target,
+    };
     let final_target = ResolvedRefAction::new(target, &handle);
     final_target.context.trace_lazy(
         "action.dispatch.start",
@@ -155,7 +178,8 @@ pub(crate) fn dispatch_resolved_landing(
         ripples,
         &dispatch_result,
     );
-    let result = dispatch_result.map_err(|error| note_scroll_if(scrolled, error))?;
+    let mut result = dispatch_result.map_err(|error| note_scroll_if(scrolled, error))?;
+    landing.note_in(&mut result.details);
     final_target
         .context
         .trace_lazy(
@@ -172,6 +196,12 @@ pub(crate) fn dispatch_resolved_landing(
             front,
         },
     })
+}
+
+pub(crate) fn capture_proof_entry(source: &crate::RefEntry) -> crate::RefEntry {
+    let mut entry = source.clone();
+    entry.identity.retained_object = None;
+    entry
 }
 
 pub(crate) fn mark_pre_dispatch_resolution_failure(error: AdapterError) -> AdapterError {
@@ -288,40 +318,6 @@ fn stable_preflight(
             .map_err(|error| error.with_disposition(crate::DeliverySemantics::not_delivered()))?;
         crate::wait::deadline::sleep(sleep);
     }
-}
-
-#[cfg(test)]
-pub(crate) fn execute_resolved(
-    target: ResolvedRefAction<'_>,
-    request: ActionRequest,
-    lease: &crate::InteractionLease,
-) -> Result<ActionResult, AppError> {
-    let pre = capture_pre_artifact(
-        target.context,
-        target.adapter,
-        target.entry,
-        target.deadline,
-    );
-    let stability =
-        actionability::StabilityExpectation::permissive(target.entry.geometry.bounds_hash);
-    preflight_resolved(&target, &request, stability)?;
-    let resolved = Some(resolve_saved_ref(
-        target.adapter,
-        target.entry,
-        target.deadline,
-        None,
-    )?);
-    let result =
-        dispatch_resolved_landing(target.target, request, lease, resolved).map(|dispatched| {
-            dispatched.after_release.settle(
-                target.adapter,
-                &dispatched.handle,
-                target.deadline,
-                dispatched.result,
-            )
-        });
-    finish_artifacts(target.target, &pre);
-    result
 }
 
 fn check_actionability_with_trace(

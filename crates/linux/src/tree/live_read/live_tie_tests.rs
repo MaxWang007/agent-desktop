@@ -4,19 +4,10 @@ use super::*;
 use crate::tree::element::ancestry;
 use crate::tree::observe::node_evidence::evidence_for;
 use crate::tree::surfaces::window_tie::WindowTie;
-use crate::tree::test_support::helpers::{read_of, words};
+use crate::tree::test_support::helpers::{read_of, rect, words};
 use crate::tree::vocabulary::role_numbers::PUSH_BUTTON;
-use crate::tree::vocabulary::state_bits::{ENABLED, SHOWING, VISIBLE};
-use crate::tree::{AtspiElement, Extents, Field};
-
-fn rect(x: i32, y: i32, width: i32, height: i32) -> Extents {
-    Extents {
-        x,
-        y,
-        width,
-        height,
-    }
-}
+use crate::tree::vocabulary::states::{ENABLED, SHOWING, VISIBLE};
+use crate::tree::{AtspiElement, Field};
 
 fn button() -> ObservedRead {
     let mut read = read_of(PUSH_BUTTON, "New tab", &["click"]);

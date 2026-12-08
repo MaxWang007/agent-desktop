@@ -7,6 +7,9 @@
 //! No pointer moves, no key or button event is synthesized and no window is
 //! raised.
 
+use std::sync::Arc;
+
+use crate::system::display::session_capabilities::SessionCapabilities;
 use agent_desktop_core::{
     Action, ActionRequest, ActionResult, AdapterError, Deadline, DeclaredEffect, Effect, ErrorCode,
     InteractionLease, InteractionPolicy, MouseEvent, OperationReport, OperationTarget, Point, Rect,
@@ -17,16 +20,19 @@ use agent_desktop_core::{
 use futures_util::future::join;
 use zbus::Connection;
 
-use crate::actions::click::{can_click_view, click};
-use crate::actions::context::Target;
-use crate::actions::foreground::foreground_effect;
-use crate::system::window::window_id;
+use crate::actions::call::Target;
+use crate::actions::click::{activate, can_click_view};
+use crate::actions::focus::foreground_effect;
+use crate::system::bus::window_id;
+use crate::system::process::consent_surface::refuse_consent_surface;
 use crate::system::window::window_ops::{require_complete_frames, windows_of_process};
 use crate::system::{REGISTRY_ROOT_PATH, SharedBus, owner_process_id, within};
 use crate::tree::capabilities::action_read::read_node_view;
 use crate::tree::element::ancestry;
 use crate::tree::hit_test::hit_descent::{BusNodes, NodeSource, descend, same};
-use crate::tree::placement::frame_geometry::{frame_scale, unscaled_point};
+use crate::tree::live_read::pointer_refusal::display_mapping;
+use crate::tree::placement::calibrate::window_point_scale;
+use crate::tree::placement::transform::{Quarter, Uncalibrated};
 use crate::tree::properties::toolkit_trust::{ToolkitKind, kind, read_toolkit};
 use crate::tree::surfaces::window_extents::read_window_extents_async;
 use crate::tree::{AtspiElement, Extents, ReadPurpose, atspi_element, read_node_for};
@@ -44,6 +50,7 @@ fn same_bus(hit: &str, window: &str) -> bool {
 
 fn locate_window(
     bus: &SharedBus,
+    caps: &Arc<SessionCapabilities>,
     connection: &Connection,
     window_id: &str,
     deadline: Deadline,
@@ -54,7 +61,8 @@ fn locate_window(
         Ok(owner_process_id(connection, &bus_name).await)
     })?
     .map_err(|_| gone())?;
-    let (windows, read) = windows_of_process(bus, pid, deadline)?;
+    refuse_consent_surface(pid, deadline)?;
+    let (windows, read) = windows_of_process(bus, caps, pid, deadline)?;
     let Some(info) = windows.into_iter().find(|window| window.id == window_id) else {
         require_complete_frames(read)?;
         return Err(gone());
@@ -64,16 +72,16 @@ fn locate_window(
     Ok((info, window))
 }
 
-/// The offset Qt needs to turn a window-relative point into the screen
-/// coordinate its `GetAccessibleAtPoint` expects. Qt reports every node's
-/// screen position, while GTK and the others answer window coordinates, so
-/// the offset is the window's screen origin less its window extents.
-fn screen_origin(
+/// The window's screen extents when its toolkit is Qt. Qt reports every
+/// node's screen position, while GTK and the others answer window
+/// coordinates, so a Qt point needs the window's screen origin; and Qt's
+/// window extents of the window itself can grow by that origin, so only its
+/// screen extents give the window's size.
+fn qt_screen_extents(
     connection: &Connection,
     window: &AtspiElement,
-    window_extents: &Extents,
     deadline: Deadline,
-) -> Result<Option<(i32, i32)>, AdapterError> {
+) -> Result<Option<Extents>, AdapterError> {
     let root = AtspiElement::new(window.bus_name(), REGISTRY_ROOT_PATH, window.pid());
     let (screen, toolkit) = within(deadline, async {
         Ok(join(
@@ -85,16 +93,29 @@ fn screen_origin(
     if kind(&toolkit?) != ToolkitKind::Qt {
         return Ok(None);
     }
-    let Ok((node, _)) = screen else {
-        return Ok(None);
-    };
-    let Some(screen) = node.extents.present().copied() else {
-        return Ok(None);
-    };
     Ok(screen
+        .ok()
+        .and_then(|(node, _)| node.extents.present().copied()))
+}
+
+/// The window extents a point is fitted to, sized by the Qt screen extents
+/// when there are any.
+fn logical_frame(window: Extents, qt_screen: Option<Extents>) -> Extents {
+    qt_screen.map_or(window, |screen| Extents {
+        width: screen.width,
+        height: screen.height,
+        ..window
+    })
+}
+
+/// The offset from window coordinates to the screen coordinates Qt's
+/// `GetAccessibleAtPoint` expects.
+fn screen_origin(window: Extents, qt_screen: Option<Extents>) -> Option<(i32, i32)> {
+    let screen = qt_screen?;
+    screen
         .x
-        .checked_sub(window_extents.x)
-        .zip(screen.y.checked_sub(window_extents.y)))
+        .checked_sub(window.x)
+        .zip(screen.y.checked_sub(window.y))
 }
 
 fn is_pressable(
@@ -111,17 +132,19 @@ fn is_pressable(
 
 fn press(
     bus: &SharedBus,
+    caps: &Arc<SessionCapabilities>,
     element: &AtspiElement,
     deadline: Deadline,
 ) -> Result<ActionResult, AdapterError> {
     let handle = element.clone().into_native_handle();
     let target = Target {
         bus,
+        caps,
         handle: &handle,
         element: atspi_element(&handle)?,
         deadline,
     };
-    click(&target)
+    activate(&target, &Action::Click)
 }
 
 /// Refuses unsent when the press would show the user a menu or a dialog and
@@ -162,7 +185,6 @@ fn require_clear(
     for read in reads {
         let declared = match read {
             Ok(declared) => declared,
-            Err(_) if policy.allow_focus_steal => None,
             Err(_) => Some(declared_unreadable()),
         };
         require_no_foreground(policy, declared)?;
@@ -179,30 +201,34 @@ fn push_unique(targets: &mut Vec<AtspiElement>, node: AtspiElement) {
 /// Converts a window-relative point in the listed bounds' units into logical
 /// AT-SPI window coordinates. On scaled X11 windows, `listed` is in physical
 /// pixels while AT-SPI `frame` is in logical pixels, so the point is checked
-/// against `listed` and scaled down by the proven integer factor.
+/// against `listed` and scaled down by the quarter step the frame fits.
+#[cfg(test)]
 fn logical_point(
     frame: Extents,
     listed: Option<Rect>,
     point: &Point,
 ) -> Result<(i32, i32), AdapterError> {
-    let listed = listed.filter(|bounds| bounds.width > 0.0 && bounds.height > 0.0);
+    logical_point_in(frame, listed, (0, 0, 0, 0), None, point)
+}
+
+fn logical_point_in(
+    frame: Extents,
+    listed: Option<Rect>,
+    shadow: (i32, i32, i32, i32),
+    calibrated: Option<Quarter>,
+    point: &Point,
+) -> Result<(i32, i32), AdapterError> {
+    let listed = listed.filter(|b| b.width > 0.0 && b.height > 0.0);
     let size = listed.map_or((f64::from(frame.width), f64::from(frame.height)), |b| {
         (b.width, b.height)
     });
     let checked = local_in_frame(size, point)?;
-    let scale = listed.map_or(1, |bounds| {
-        frame_scale(
-            frame,
-            Extents {
-                x: bounds.x.round() as i32,
-                y: bounds.y.round() as i32,
-                width: bounds.width.round() as i32,
-                height: bounds.height.round() as i32,
-            },
-            (0, 0, 0, 0),
-        )
-    });
-    Ok(unscaled_point((checked.x as i32, checked.y as i32), scale))
+    let (scale, (ox, oy)) = match listed {
+        None => (Quarter::UNIT, (0, 0)),
+        Some(bounds) => window_point_scale(frame, bounds, shadow, calibrated)
+            .ok_or_else(|| display_mapping(Uncalibrated::RatioUnmatched))?,
+    };
+    Ok(scale.unscale_point((checked.x as i32 + ox, checked.y as i32 + oy)))
 }
 
 /// The nodes a click could show a foreground effect from: the landing node at
@@ -258,7 +284,7 @@ fn foreground_targets(
 }
 
 pub(crate) fn click_window(
-    bus: &SharedBus,
+    (bus, caps): (&SharedBus, &Arc<SessionCapabilities>),
     window_id: &str,
     event: &MouseEvent,
     policy: InteractionPolicy,
@@ -268,7 +294,7 @@ pub(crate) fn click_window(
     let deadline = lease.deadline();
     let session = bus.get(deadline)?;
     let connection = session.inner();
-    let (info, window) = locate_window(bus, connection, window_id, deadline)?;
+    let (info, window) = locate_window(bus, caps, connection, window_id, deadline)?;
     let frame = within(deadline, async {
         read_window_extents_async(connection, &window).await
     })?
@@ -278,21 +304,36 @@ pub(crate) fn click_window(
             "The window's frame could not be read",
         )
     })?;
-    let point = logical_point(frame, info.bounds, &event.point)?;
+    let qt_screen = qt_screen_extents(connection, &window, deadline)?;
+    let (shadow, cal) =
+        crate::system::window::surface_share::read_surface_shared(bus, caps, &window, deadline)
+            .ok()
+            .flatten()
+            .map_or(((0, 0, 0, 0), None), |(_, s)| {
+                s.placement.shadow_and_scale()
+            });
+    let point = logical_point_in(
+        logical_frame(frame, qt_screen),
+        info.bounds,
+        shadow,
+        cal,
+        &event.point,
+    )?;
     let mut nodes = BusNodes {
         connection,
         deadline,
-        screen_origin: screen_origin(connection, &window, &frame, deadline)?,
+        screen_origin: screen_origin(frame, qt_screen),
+    };
+    let under_window = |mut node: AtspiElement| {
+        node.set_ancestry(ancestry::child(&window, None));
+        node
     };
     let chain = descend(&mut nodes, &window, point, deadline)?
         .map(|chain| {
             chain
                 .into_iter()
                 .filter(|element| *element != window)
-                .map(|mut element| {
-                    element.set_ancestry(ancestry::child(&window, None));
-                    element
-                })
+                .map(under_window)
                 .collect::<Vec<_>>()
         })
         .filter(|chain| !chain.is_empty())
@@ -315,10 +356,7 @@ pub(crate) fn click_window(
                 .filter(|parent| {
                     *parent != window && same_bus(parent.bus_name(), window.bus_name())
                 })
-                .map(|mut parent| {
-                    parent.set_ancestry(ancestry::child(&window, None));
-                    parent
-                }))
+                .map(under_window))
         },
     )?
     .ok_or_else(nothing_actionable)?;
@@ -326,10 +364,7 @@ pub(crate) fn click_window(
         let mut request = ActionRequest::headless(Action::Click);
         request.policy = policy;
         let targets = match foreground_targets(&window, &chain, &element, |node| {
-            Ok(nodes.verified_parent(node)?.map(|mut parent| {
-                parent.set_ancestry(ancestry::child(&window, None));
-                parent
-            }))
+            Ok(nodes.verified_parent(node)?.map(under_window))
         }) {
             Ok(targets) => targets,
             Err(_) => {
@@ -341,11 +376,11 @@ pub(crate) fn click_window(
             policy,
             targets.iter().map(|target| {
                 let handle = target.clone().into_native_handle();
-                foreground_effect(bus, &handle, &request, deadline)
+                foreground_effect(bus, caps, &handle, &request, deadline)
             }),
         )?;
     }
-    let result = press(bus, &element, deadline)?;
+    let result = press(bus, caps, &element, deadline)?;
     Ok(OperationReport::new(
         result,
         OperationTarget::for_window(&info)?,

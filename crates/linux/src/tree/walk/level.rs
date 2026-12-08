@@ -11,6 +11,10 @@ pub(crate) struct Level<K> {
 }
 
 impl<K> Level<K> {
+    pub(crate) fn is_unread(&self) -> bool {
+        self.children_unread || (self.children.is_empty() && self.empty_means_unread)
+    }
+
     /// The child the walk records at `index` of its parent.
     pub(crate) fn child_at(self, index: usize) -> Option<K> {
         match self.positions {

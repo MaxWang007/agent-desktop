@@ -216,3 +216,43 @@ fn status_names_the_session_state_only_when_the_platform_reports_one() {
     assert_eq!(locked["session"]["state"], "screen_locked");
     assert!(silent.get("session").is_none());
 }
+
+struct SurfaceAdapter;
+
+impl ObservationOps for SurfaceAdapter {
+    fn session_surface(&self, _deadline: crate::Deadline) -> Option<Value> {
+        Some(json!({ "display": "display-a", "routes": { "pointer": "headed_only" } }))
+    }
+}
+
+impl ActionOps for SurfaceAdapter {}
+
+impl InputOps for SurfaceAdapter {}
+
+impl SystemOps for SurfaceAdapter {}
+
+#[test]
+fn status_omits_session_routes_when_the_adapter_reports_none() {
+    let _guard = crate::refs::refs_test_support::HomeGuard::new();
+    let value = execute_with_report_with_context(
+        &DeniedAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
+    assert!(value.get("session").is_none());
+}
+
+#[test]
+fn status_reports_the_session_surface_next_to_the_state() {
+    let _guard = crate::refs::refs_test_support::HomeGuard::new();
+    let value = execute_with_report_with_context(
+        &SurfaceAdapter,
+        &granted_report(),
+        &CommandContext::default(),
+    )
+    .unwrap();
+    assert_eq!(value["session"]["display"], "display-a");
+    assert_eq!(value["session"]["routes"]["pointer"], "headed_only");
+    assert!(value["session"].get("state").is_none());
+}

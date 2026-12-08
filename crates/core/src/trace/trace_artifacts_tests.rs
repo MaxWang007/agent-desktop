@@ -7,7 +7,8 @@ use crate::adapter::{
     ActionOps, InputOps, NativeHandle, ObservationOps, PlatformAdapter, ScreenshotTarget, SystemOps,
 };
 use crate::context::CommandContext;
-use crate::ref_action::{ResolvedRefAction, execute_resolved};
+use crate::ref_action::ResolvedRefAction;
+use crate::ref_action::ref_action_test_support::execute_resolved;
 use crate::refs::refs_store::RefStore;
 use crate::refs::refs_test_support::HomeGuard;
 use crate::session::{ArtifactsMode, SessionTraceMode, StartSessionOptions, start_session};

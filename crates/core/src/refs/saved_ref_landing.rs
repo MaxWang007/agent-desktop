@@ -3,7 +3,8 @@ use crate::{
     adapter::PlatformAdapter,
     locator::live_locator::ObservationRoot,
     refs::ref_identity::element_token,
-    refs::resolve_saved_ref::{confirm_landed, confirm_landed_element, resolve_saved_ref},
+    refs::ref_landing::RefLanding,
+    refs::resolve_saved_ref::{confirm_landed, confirm_landed_element, resolve_saved_ref_landing},
 };
 
 /// Lands a tokenless saved ref at its recorded path and confirms the landed
@@ -22,16 +23,17 @@ pub(crate) fn land_saved_ref_counted(
     adapter: &dyn PlatformAdapter,
     entry: &RefEntry,
     deadline: Deadline,
-) -> Result<(NativeHandle, bool), AdapterError> {
+) -> Result<(NativeHandle, bool, RefLanding), AdapterError> {
     if element_token(entry).is_none()
         && entry.identity.proof.is_unique()
         && entry.scope.chain.is_empty()
         && let Ok(handle) = adapter.resolve_locator_anchor(entry, None, deadline)
         && confirm_landed_element(adapter, entry, &handle, deadline).is_ok()
     {
-        return Ok((handle, false));
+        return Ok((handle, false, RefLanding::Original));
     }
-    resolve_saved_ref(adapter, entry, deadline, None).map(|handle| (handle, true))
+    resolve_saved_ref_landing(adapter, entry, deadline, None)
+        .map(|(handle, landing)| (handle, true, landing))
 }
 
 /// The check an action makes under the interaction lease on a handle it

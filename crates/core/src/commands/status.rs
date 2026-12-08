@@ -62,6 +62,18 @@ pub fn execute_with_report_with_context(
     if let Some(session) = adapter.session_availability() {
         body["session"] = json!({ "state": session.as_str() });
     }
+    let surface = crate::Deadline::standard()
+        .ok()
+        .and_then(|deadline| adapter.session_surface(deadline));
+    if let Some(Value::Object(fields)) = surface {
+        let session = body["session"].take();
+        let mut merged = match session {
+            Value::Object(existing) => existing,
+            _ => serde_json::Map::new(),
+        };
+        merged.extend(fields);
+        body["session"] = Value::Object(merged);
+    }
     if let Some(artifacts) = artifacts {
         body["artifacts"] = json!(artifacts);
     }

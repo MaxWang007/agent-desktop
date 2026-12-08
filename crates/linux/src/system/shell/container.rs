@@ -3,10 +3,10 @@ use std::time::Duration;
 use agent_desktop_core::{AdapterError, Deadline, DeliverySemantics, ErrorCode};
 use serde_json::json;
 
-use super::anchor::Anchor;
 use super::identity::ShellRoot;
+use super::kinds::Anchor;
+use super::kinds::Located;
 use super::light::{Light, LiveNodes, Nodes};
-use super::located::Located;
 use super::search::{Visit, walk, walk_showing};
 use crate::system::SharedBus;
 use crate::tree::AtspiElement;
@@ -35,6 +35,14 @@ fn unproven(anchor: Anchor) -> AdapterError {
     .with_suggestion("Use an app surface or a watcher-backed tray item; labels and positions cannot prove shell popup identity")
     .with_details(json!({ "kind": "shell_container_unproven", "landmark": format!("{anchor:?}") }))
     .with_disposition(DeliverySemantics::not_delivered())
+}
+
+pub(crate) fn is_container_unproven(error: &AdapterError) -> bool {
+    error.code == ErrorCode::ActionNotSupported
+        && error
+            .details
+            .as_ref()
+            .is_some_and(|details| details["kind"] == "shell_container_unproven")
 }
 
 fn lost_a_node(anchor: Anchor) -> AdapterError {

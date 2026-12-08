@@ -2,6 +2,7 @@ use std::os::fd::RawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::system::display::session_capabilities::running_in_sandbox_guest;
 use agent_desktop_core::{
     AdapterError, Deadline, ErrorCode, INTERACTION_LEASE_FD_ENV, InteractionLease,
     acquire_unix_interaction_lease, adopt_inherited_unix_interaction_lease,
@@ -40,7 +41,15 @@ pub(crate) fn acquire(deadline: Deadline) -> Result<InteractionLease, AdapterErr
 /// back to `/tmp`, so processes of one user never lock different files.
 pub(crate) fn lock_root() -> Result<PathBuf, AdapterError> {
     let uid = unsafe { libc::geteuid() };
-    match resolve_lock_root(Path::new(LOGIND_SEATS), Path::new(RUN_USER), uid) {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let selected = select_lock_root(
+        running_in_sandbox_guest(),
+        runtime.as_deref(),
+        Path::new(LOGIND_SEATS),
+        Path::new(RUN_USER),
+        uid,
+    );
+    match selected {
         LockRoot::UserRuntime(path) => Ok(path),
         LockRoot::SharedTmp => Ok(PathBuf::from(FALLBACK_ROOT)),
         LockRoot::MissingSession(path) => Err(AdapterError::new(
@@ -57,14 +66,45 @@ pub(crate) fn lock_root() -> Result<PathBuf, AdapterError> {
     }
 }
 
+fn select_lock_root(
+    guest: bool,
+    runtime: Option<&Path>,
+    seats: &Path,
+    run_user: &Path,
+    uid: u32,
+) -> LockRoot {
+    if !guest {
+        return resolve_lock_root(seats, run_user, uid);
+    }
+    match runtime {
+        Some(path) => private_runtime_dir(path, uid),
+        None => LockRoot::InvalidRuntime(
+            "The sandbox guest has no XDG_RUNTIME_DIR for its interaction lease".to_owned(),
+        ),
+    }
+}
+
+fn is_private_owned_dir(meta: &std::fs::Metadata, uid: u32) -> bool {
+    meta.is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o077 == 0
+}
+
+fn private_runtime_dir(path: &Path, uid: u32) -> LockRoot {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if is_private_owned_dir(&meta, uid) => LockRoot::UserRuntime(path.to_path_buf()),
+        Ok(_) => LockRoot::InvalidRuntime(format!(
+            "Sandbox runtime path {} is not a private user-owned directory",
+            path.display()
+        )),
+        Err(err) => {
+            LockRoot::InvalidRuntime(format!("Could not inspect {}: {err}", path.display()))
+        }
+    }
+}
+
 fn resolve_lock_root(seats: &Path, run_user: &Path, uid: u32) -> LockRoot {
     let session = run_user.join(uid.to_string());
     match std::fs::symlink_metadata(&session) {
-        Ok(meta)
-            if meta.is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o077 == 0 =>
-        {
-            LockRoot::UserRuntime(session)
-        }
+        Ok(meta) if is_private_owned_dir(&meta, uid) => LockRoot::UserRuntime(session),
         Ok(_) => LockRoot::InvalidRuntime(format!(
             "User runtime path {} is not a private user-owned directory",
             session.display()

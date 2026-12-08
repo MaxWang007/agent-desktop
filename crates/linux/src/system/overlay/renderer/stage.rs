@@ -3,6 +3,7 @@
 //! that dies, by any signal, leaves none behind.
 use std::collections::HashMap;
 use std::os::fd::{AsFd, BorrowedFd};
+use std::time::{Duration, Instant};
 
 use agent_desktop_core::{AdapterError, CursorOverlayControl, CursorPhase, Point, Rect};
 use x11rb::connection::Connection;
@@ -25,6 +26,13 @@ pub(crate) struct Stage {
     display: String,
     agents: HashMap<Key, Agent>,
     link: RustConnection,
+    hold_until: Option<Instant>,
+}
+
+/// Whether an agent's windows are mapped: it was not hidden by a user, and no
+/// capture holds the overlay away.
+pub(crate) fn mapped(shown: bool, holding: bool) -> bool {
+    shown && !holding
 }
 
 fn key(control: &CursorOverlayControl) -> Key {
@@ -45,12 +53,12 @@ fn caret_height(rect: &Rect) -> u16 {
 }
 
 impl Agent {
-    fn set_shown(&mut self, shown: bool) -> Result<(), AdapterError> {
-        self.shown = shown;
-        self.cursor.set_mapped(shown)?;
+    fn sync(&self, holding: bool) -> Result<(), AdapterError> {
+        let wanted = mapped(self.shown, holding);
+        self.cursor.set_mapped(wanted)?;
         self.caret
             .as_ref()
-            .map_or(Ok(()), |caret| caret.set_mapped(shown))
+            .map_or(Ok(()), |caret| caret.set_mapped(wanted))
     }
 
     fn clear_caret(&mut self) -> Result<(), AdapterError> {
@@ -66,6 +74,7 @@ impl Stage {
             display: display.to_owned(),
             agents: HashMap::new(),
             link,
+            hold_until: None,
         })
     }
 
@@ -113,9 +122,54 @@ impl Stage {
         result
     }
 
+    /// Unmaps every window until `now + bound`, whatever the peer does, and
+    /// returns once the server has the unmaps. A hold already live keeps the
+    /// later of the two ends.
+    pub(crate) fn hold(&mut self, bound: Duration, now: Instant) -> Result<(), AdapterError> {
+        let until = now + bound;
+        self.hold_until = Some(self.hold_until.map_or(until, |live| live.max(until)));
+        self.sync_all()
+    }
+
+    /// Ends the hold and maps again every window whose agent is shown.
+    pub(crate) fn release(&mut self) -> Result<(), AdapterError> {
+        self.hold_until = None;
+        self.sync_all()
+    }
+
+    /// Ends a hold whose bound has passed. `true` when it did.
+    pub(crate) fn expire(&mut self, now: Instant) -> Result<bool, AdapterError> {
+        if self.hold_until.is_some_and(|until| until <= now) {
+            self.release()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn hold_until(&self) -> Option<Instant> {
+        self.hold_until
+    }
+
+    fn sync_all(&self) -> Result<(), AdapterError> {
+        let holding = self.hold_until.is_some();
+        self.agents
+            .values()
+            .try_for_each(|agent| agent.sync(holding))
+    }
+
     /// Plays `control` on the windows and returns once the server has the
-    /// result on screen.
+    /// result on screen. A hold that is live keeps the windows unmapped.
     pub(crate) fn apply(&mut self, control: &CursorOverlayControl) -> Result<(), AdapterError> {
+        let played = self.play(control);
+        let held = if self.hold_until.is_some() {
+            self.sync_all()
+        } else {
+            Ok(())
+        };
+        played.and(held)
+    }
+
+    fn play(&mut self, control: &CursorOverlayControl) -> Result<(), AdapterError> {
         if let CursorOverlayControl::Disable { session_id } = control {
             return self.remove(Some(session_id));
         }
@@ -144,9 +198,11 @@ impl Stage {
     fn reveal(&mut self, control: &CursorOverlayControl) -> Result<(), AdapterError> {
         let shown = control.is_show();
         let wanted = key(control);
+        let holding = self.hold_until.is_some();
         for (key, agent) in &mut self.agents {
             if key.0 == wanted.0 && (wanted.1.is_none() || key.1 == wanted.1) {
-                agent.set_shown(shown)?;
+                agent.shown = shown;
+                agent.sync(holding)?;
             }
         }
         Ok(())

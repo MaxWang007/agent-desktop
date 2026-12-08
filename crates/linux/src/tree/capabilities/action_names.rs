@@ -1,10 +1,11 @@
 use agent_desktop_core::{Action, LocatorField, actions::capability};
 
-use super::capability_rules::{Facts, rule_tokens, scroll_tokens};
-use crate::system::process::toolkit_id::ToolkitId;
+use super::capability_rules::{Facts, pointer_checkable, rule_tokens, scroll_tokens_with};
+use crate::system::display::session_capabilities::SessionCapabilities;
 use crate::tree::RawNode;
+use crate::tree::properties::toolkit_id::ToolkitId;
 use crate::tree::vocabulary::role_numbers::{LIST_ITEM, PAGE_TAB, is_menu_item};
-use crate::tree::vocabulary::state_bits::{CHECKABLE, SELECTABLE};
+use crate::tree::vocabulary::states::{CHECKABLE, SELECTABLE};
 
 pub(crate) fn selection_verbs(
     role: Option<u32>,
@@ -66,7 +67,15 @@ fn push_new(tokens: &mut Vec<String>, token: &str) {
 /// names through the one table, then the tokens that need more than a name.
 /// The result is unknown when a read the tokens depend on failed: a list that
 /// might be missing a token must not read as a complete one.
+#[cfg(test)]
 pub(crate) fn capabilities(node: &RawNode) -> LocatorField<Vec<String>> {
+    capabilities_in(node, &SessionCapabilities::current())
+}
+
+pub(crate) fn capabilities_in(
+    node: &RawNode,
+    session: &SessionCapabilities,
+) -> LocatorField<Vec<String>> {
     let Some(facts) = Facts::of(node) else {
         return LocatorField::Unknown;
     };
@@ -89,7 +98,10 @@ pub(crate) fn capabilities(node: &RawNode) -> LocatorField<Vec<String>> {
     for token in rule_tokens(&facts) {
         push_new(&mut tokens, token);
     }
-    for token in scroll_tokens(node) {
+    if pointer_checkable(&facts, session) {
+        push_new(&mut tokens, capability::CLICK);
+    }
+    for token in scroll_tokens_with(node, session) {
         push_new(&mut tokens, token);
     }
     LocatorField::Known(tokens)
@@ -127,8 +139,8 @@ pub(crate) fn unsupported_entry_activation<T: std::borrow::Borrow<ToolkitId>>(
     toolkit: impl FnOnce() -> T,
 ) -> bool {
     use crate::tree::properties::toolkit_trust::{ToolkitKind, kind};
-    use crate::tree::vocabulary::role_numbers::{ENTRY, PASSWORD_TEXT, TEXT};
-    matches!(role, Some(ENTRY | PASSWORD_TEXT | TEXT))
+    use crate::tree::vocabulary::role_numbers::is_text_input;
+    role.is_some_and(is_text_input)
         && kind(toolkit().borrow()) == ToolkitKind::Gtk4
         && names
             .iter()

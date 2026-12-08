@@ -1,10 +1,9 @@
 use agent_desktop_core::{AdapterError, Deadline, DisplayInfo, ErrorCode, Rect};
 
+use self::display_error::{DisplayCause, display_cause_error};
+use self::session_capabilities::{DISPLAY_VARIABLE, DesktopTransport, SessionCapabilities};
 use super::x11::{MonitorFault, X11Monitor};
 use crate::system::display::backend::LogicalMonitor;
-use crate::system::display::display_cause::Cause;
-use crate::system::display::display_server::{DisplayServer, session_server};
-use crate::system::display::display_unavailable::Unavailable;
 
 fn wayland_missing() -> AdapterError {
     AdapterError::new(
@@ -17,21 +16,20 @@ fn wayland_missing() -> AdapterError {
     )
 }
 
-pub(crate) fn unreachable(why: Unavailable) -> AdapterError {
-    use crate::system::display::display_error::{DisplayCause, display_cause_error};
-    let cause = match why.cause {
-        Cause::NotConfigured => DisplayCause::NotConfigured,
-        Cause::Missing => DisplayCause::Missing {
-            address: why.detail,
-        },
-        Cause::Refused => DisplayCause::Refused { detail: why.detail },
-    };
-    display_cause_error(&cause)
-}
-
 fn unreadable() -> AdapterError {
     AdapterError::internal("The display server's monitor list could not be read")
         .with_suggestion("Retry once the X session answers")
+}
+
+pub(crate) fn finished<T>(
+    display: &str,
+    outcome: Option<Result<T, MonitorFault>>,
+) -> Result<T, AdapterError> {
+    match outcome {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(fault)) => Err(fault_error(display, Some(fault))),
+        None => Err(fault_error(display, None)),
+    }
 }
 
 /// The answer for a monitor read that failed or never finished: a refusal and
@@ -40,12 +38,11 @@ fn unreadable() -> AdapterError {
 /// generic read failure.
 pub(crate) fn fault_error(display: &str, fault: Option<MonitorFault>) -> AdapterError {
     match fault {
-        Some(MonitorFault::Denied(reason)) => self::display_error::display_cause_error(
-            &self::display_error::DisplayCause::AuthRefused { reason },
-        ),
+        Some(MonitorFault::Denied(reason)) => {
+            display_cause_error(&DisplayCause::AuthRefused { reason })
+        }
         Some(MonitorFault::Unreachable(detail)) => {
-            use self::display_error::{DisplayCause, display_cause_error};
-            let detail = format!("DISPLAY={display}: {detail}");
+            let detail = format!("{DISPLAY_VARIABLE}={display}: {detail}");
             let cause = if detail.to_ascii_lowercase().contains("connection refused") {
                 DisplayCause::Refused { detail }
             } else {
@@ -54,9 +51,7 @@ pub(crate) fn fault_error(display: &str, fault: Option<MonitorFault>) -> Adapter
             display_cause_error(&cause)
         }
         Some(MonitorFault::Unreadable) => unreadable(),
-        None => {
-            self::display_error::display_cause_error(&self::display_error::DisplayCause::Silent)
-        }
+        None => display_cause_error(&DisplayCause::Silent),
     }
 }
 
@@ -103,7 +98,7 @@ fn assemble(monitors: Vec<X11Monitor>, logical: &[LogicalMonitor]) -> Vec<Displa
     displays
 }
 
-fn from_mutter(logical: Vec<LogicalMonitor>) -> Vec<DisplayInfo> {
+pub(crate) fn wayland_displays(logical: Vec<LogicalMonitor>) -> Vec<DisplayInfo> {
     let mut displays: Vec<DisplayInfo> = logical
         .into_iter()
         .map(|monitor| DisplayInfo {
@@ -122,23 +117,11 @@ fn from_mutter(logical: Vec<LogicalMonitor>) -> Vec<DisplayInfo> {
     displays
 }
 
-/// Decides the display answer from the measured inputs, pure over plain
-/// records so every rule is testable without a session.
-pub(crate) fn decide(
-    server: DisplayServer,
-    monitors: Option<Vec<X11Monitor>>,
-    mutter: Option<Vec<LogicalMonitor>>,
-) -> Result<Vec<DisplayInfo>, AdapterError> {
-    match server {
-        DisplayServer::Wayland => match mutter {
-            Some(logical) => Ok(from_mutter(logical)),
-            None => Err(wayland_missing()),
-        },
-        DisplayServer::X11(_) => match monitors {
-            Some(list) => Ok(assemble(list, mutter.as_deref().unwrap_or_default())),
-            None => Err(unreadable()),
-        },
-        DisplayServer::Unavailable(why) => Err(unreachable(why)),
+fn unavailable(desktop: &DesktopTransport) -> Result<Vec<DisplayInfo>, AdapterError> {
+    match desktop {
+        DesktopTransport::Wayland(_) => Err(wayland_missing()),
+        DesktopTransport::X11Native(_) => Err(unreadable()),
+        DesktopTransport::BusOnly(cause) => Err(display_cause_error(cause)),
     }
 }
 
@@ -146,26 +129,20 @@ pub(crate) fn decide(
 /// failed or ran out of time leaves every scale at one, and the RandR
 /// monitors are still reported.
 pub(crate) fn decide_x11(
-    server: DisplayServer,
     monitors: Result<Vec<X11Monitor>, AdapterError>,
     mutter: Result<Option<Vec<LogicalMonitor>>, AdapterError>,
 ) -> Result<Vec<DisplayInfo>, AdapterError> {
-    decide(server, Some(monitors?), mutter.unwrap_or(None))
+    let scales = mutter.unwrap_or(None);
+    Ok(assemble(monitors?, scales.as_deref().unwrap_or_default()))
 }
 
-/// Lists the displays of `server` through its first answering backend. A
-/// session no backend answers for is the error `decide` names for it.
-fn list_for(server: DisplayServer, deadline: Deadline) -> Result<Vec<DisplayInfo>, AdapterError> {
-    match backend::displays(&server, deadline)? {
-        Some(displays) => Ok(displays),
-        None => decide(server, None, None),
-    }
-}
-
-/// The displays of a Wayland session, with no look at the environment: a
-/// caller that already chose the Wayland route asks here.
+/// The displays of a Wayland session from its first answering backend.
 pub(crate) fn list_wayland_displays(deadline: Deadline) -> Result<Vec<DisplayInfo>, AdapterError> {
-    list_for(DisplayServer::Wayland, deadline)
+    let caps = SessionCapabilities::current();
+    let DesktopTransport::Wayland(socket) = caps.desktop() else {
+        return unavailable(caps.desktop());
+    };
+    backend::wayland_displays(socket, deadline)?.map_or_else(|| Err(wayland_missing()), Ok)
 }
 
 /// Lists the session's displays. On X11 the monitor list comes from RandR
@@ -173,19 +150,30 @@ pub(crate) fn list_wayland_displays(deadline: Deadline) -> Result<Vec<DisplayInf
 /// answers; on Wayland Mutter is the only measured source and a session
 /// without it is `PLATFORM_NOT_SUPPORTED`.
 pub(crate) fn list_displays(deadline: Deadline) -> Result<Vec<DisplayInfo>, AdapterError> {
-    list_for(session_server(), deadline)
+    list_displays_in(&SessionCapabilities::current(), deadline)
+}
+
+/// `list_displays` for the session `caps` describes.
+pub(crate) fn list_displays_in(
+    caps: &SessionCapabilities,
+    deadline: Deadline,
+) -> Result<Vec<DisplayInfo>, AdapterError> {
+    match backend::displays(caps.desktop(), deadline)? {
+        Some(displays) => Ok(displays),
+        None => unavailable(caps.desktop()),
+    }
 }
 
 #[cfg(test)]
 #[path = "display_tests.rs"]
 mod tests;
 
-pub(super) mod backend;
-pub(crate) mod display_cause;
-pub(crate) mod display_env;
-pub(super) mod display_error;
-pub(super) mod display_probe;
-pub(crate) mod display_reach;
-pub(crate) mod display_server;
-pub(crate) mod display_unavailable;
-pub(crate) mod route;
+pub(crate) mod backend;
+pub(crate) mod display_error;
+pub(crate) mod session_capabilities;
+mod session_generation;
+pub(crate) mod session_route;
+pub(crate) mod session_services;
+pub(crate) mod session_status;
+pub(crate) mod wayland_outputs;
+pub(crate) mod wayland_registry;

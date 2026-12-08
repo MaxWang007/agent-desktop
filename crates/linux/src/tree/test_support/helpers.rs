@@ -5,10 +5,35 @@ use agent_desktop_core::{
     LocatorRefEvidence, NodeDescriptor, ProcessId, Rect, RefEntry,
 };
 
-use crate::tree::properties::grid_read::GridRead;
+use crate::tree::properties::cell_place::GridRead;
 use crate::tree::{
     AtspiElement, Extents, Field, NodeProperties, NodeTraits, ObservedRead, RawNode,
 };
+
+pub(crate) fn deadline(ms: u64) -> agent_desktop_core::Deadline {
+    agent_desktop_core::Deadline::after(ms).expect("a deadline builds")
+}
+
+pub(crate) fn rect(x: i32, y: i32, width: i32, height: i32) -> Extents {
+    Extents {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+pub(crate) fn x11_client(id: u32) -> crate::system::x11::X11Client {
+    crate::system::x11::X11Client {
+        id,
+        pid: None,
+        title: Default::default(),
+        extents: None,
+        bounds: None,
+        hidden: false,
+        shadow: (0, 0, 0, 0),
+    }
+}
 
 /// Unlike multicall coreutils, a standalone shell keeps working under a fixture's name.
 /// Run with `-c "while :; do sleep 1; done"`: the copy stays alive under that name until
@@ -198,7 +223,24 @@ pub(crate) fn view_of(read: ObservedRead) -> crate::tree::capabilities::action_r
         crate::tree::observe::node_evidence::NodeEvidence {
             read,
             evidence,
-            liveness: crate::tree::properties::liveness::Liveness::Alive,
+            liveness: crate::tree::properties::absence::Liveness::Alive,
         },
     )
+}
+
+pub(crate) fn p2p_pair(
+    serve: impl FnOnce(zbus::connection::Builder<'static>) -> zbus::connection::Builder<'static>,
+) -> (zbus::Connection, zbus::Connection) {
+    let (near, far) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+    let far = zbus::connection::Builder::async_io_unix_stream(far)
+        .server(zbus::Guid::generate())
+        .expect("a server")
+        .p2p();
+    let (client, server) = zbus::block_on(futures_lite::future::zip(
+        zbus::connection::Builder::async_io_unix_stream(near)
+            .p2p()
+            .build(),
+        serve(far).build(),
+    ));
+    (client.expect("a client"), server.expect("a server"))
 }

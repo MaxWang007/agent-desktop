@@ -129,9 +129,9 @@ fn a_toggle_with_no_bounds_and_an_unknown_offscreen_state_stays_unknown() {
 
 #[test]
 fn pointer_delivery_never_gets_the_boundless_pass() {
-    let headed = status_of(Action::Toggle, true, Some(false), None, TOGGLE, "visible");
+    let headed = status_of(Action::Toggle, true, Some(false), None, &[], "visible");
     assert_eq!(headed, Some(ActionabilityStatus::Unknown));
-    let stable = status_of(Action::Hover, false, Some(false), None, &[], "stable");
+    let stable = status_of(Action::Hover, true, Some(false), None, &[], "stable");
     assert_eq!(stable, Some(ActionabilityStatus::Unknown));
     let no_verb = status_of(Action::Toggle, false, Some(false), None, &[], "stable");
     assert_eq!(no_verb, Some(ActionabilityStatus::Unknown));
@@ -226,5 +226,25 @@ fn an_advertised_type_text_capability_makes_a_group_or_document_editable_for_typ
                 "{role} must fail the editable check"
             );
         }
+    }
+}
+#[test]
+fn an_advertised_capability_answers_a_headed_action_without_bounds() {
+    for (action, capability) in [
+        (Action::Toggle, TOGGLE),
+        (Action::Check, TOGGLE),
+        (Action::Uncheck, TOGGLE),
+    ] {
+        let visible = status_of(
+            action.clone(),
+            true,
+            Some(false),
+            None,
+            capability,
+            "visible",
+        );
+        assert_eq!(visible, Some(ActionabilityStatus::Pass), "{action:?}");
+        let stable = status_of(action, true, Some(false), None, capability, "stable");
+        assert_eq!(stable, Some(ActionabilityStatus::Pass));
     }
 }

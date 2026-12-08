@@ -1,17 +1,15 @@
+use super::inventory::{Inventory, scan_windows};
+use super::menu_surface;
+use super::menu_surface::{Nested, NestedDialogs};
+use crate::system::SharedBus;
+use crate::system::process::process_facts;
+use crate::system::process::process_instance::same_run;
+use crate::system::process::process_state::scoped_windows_of;
+use crate::system::registry::listed_window::ListedWindow;
+use crate::system::registry::read_registry_for;
 use agent_desktop_core::{
     AdapterError, Deadline, ErrorCode, ProcessIdentity, SurfaceInfo, WindowInfo,
 };
-
-use super::inventory::scan_windows;
-use super::inventory_reader::Inventory;
-use super::menu_surface;
-use super::nested_dialogs::NestedDialogs;
-use super::surface_scan::NestedScan;
-use crate::system::SharedBus;
-use crate::system::process::process_facts;
-use crate::system::process::unresponsive::scoped_windows_of;
-use crate::system::registry::listed_window::ListedWindow;
-use crate::system::registry::read_registry_for;
 
 fn require_same_process(process: &ProcessIdentity) -> Result<(), AdapterError> {
     let Some(facts) = process_facts::read(process.pid.get()) else {
@@ -20,7 +18,7 @@ fn require_same_process(process: &ProcessIdentity) -> Result<(), AdapterError> {
             "The process is no longer running",
         ));
     };
-    if facts.instance != process.instance {
+    if !same_run(&facts.instance, &process.instance) {
         return Err(AdapterError::new(
             ErrorCode::AppNotFound,
             "The process id was reused by another process",
@@ -167,6 +165,31 @@ pub(in crate::system) fn with_menu_leg(
         }
     }
     surfaces
+}
+
+/// What a scan of the windows of one application found, and whether it read
+/// every window to the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NestedScan {
+    pub(crate) found: Vec<Nested>,
+    /// The menus the windows hold or are, keyed on the window's own id for a
+    /// window that is itself a menu and on the popup's address for a menu
+    /// drawn inside a window.
+    pub(crate) menus: Vec<Nested>,
+    pub(crate) complete: bool,
+    /// The windows whose trees were not read to the end, by position.
+    pub(crate) unread: Vec<usize>,
+}
+
+impl NestedScan {
+    pub(crate) fn complete_and_empty() -> Self {
+        Self {
+            found: Vec::new(),
+            menus: Vec::new(),
+            complete: true,
+            unread: Vec::new(),
+        }
+    }
 }
 
 #[cfg(test)]

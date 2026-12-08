@@ -4,31 +4,43 @@
 //! accessibility bus, so an application that never reaches the bus is seen
 //! too.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use agent_desktop_core::{
     AdapterError, Deadline, FrontProcess, FrontView, FrontWindow, ProcessIdentity,
 };
 
-use crate::system::display::display_server::{DisplayServer, session_server};
+use crate::system::display::session_capabilities::{DesktopTransport, SessionCapabilities};
 use crate::system::process::{proc_stat, process_facts};
 use crate::system::x11::control::activate::ACTIVATION_GRACE;
 use crate::system::x11::control::control_send::{activate_window, restack_window_below};
-use crate::system::x11::stacking::client_stack;
-use crate::system::x11::stacking::stacking_source::StackingSource;
-use crate::system::x11::{DisplayReader, X11Client, X11State};
+use crate::system::x11::stacking::read_client_stack;
+use crate::system::x11::stacking::types::StackingSource;
+use crate::system::x11::{ClientList, DisplayReader, X11Client, X11Read};
 
 const WRITE_BUDGET: Duration = ACTIVATION_GRACE;
 
 pub(crate) fn read_front(deadline: Deadline) -> Result<FrontView, AdapterError> {
-    let X11State::Ready { active, clients } = DisplayReader.clients_within(deadline) else {
-        return Err(unreadable_or_unsupported());
+    let caps = SessionCapabilities::current();
+    let read = DisplayReader::new(&caps).clients_within(deadline);
+    front_from_read(read, &caps, || {
+        read_client_stack(&caps, deadline).unwrap_or_default()
+    })
+}
+
+fn front_from_read(
+    read: X11Read<ClientList>,
+    caps: &SessionCapabilities,
+    stack: impl FnOnce() -> Vec<u32>,
+) -> Result<FrontView, AdapterError> {
+    let X11Read::Ready(ClientList { active, clients }) = read else {
+        return Err(unreadable_or_unsupported(caps));
     };
-    if active.is_some_and(|id| clients.iter().all(|client| client.id != id)) {
-        return Err(AdapterError::app_unresponsive("the active window"));
+    if active.is_some_and(|id| !clients.iter().any(|client| client.id == id)) {
+        return Err(unreadable_or_unsupported(caps));
     }
-    let stack = client_stack::read().unwrap_or_default();
-    Ok(view_of(active, &clients, &stack))
+    Ok(view_of(active, &clients, &stack()))
 }
 
 /// The front view of a client list, the active window and the stacking order
@@ -112,10 +124,10 @@ fn boot_seconds() -> Option<u64> {
 
 /// A session with an X11 display that did not answer is a failed read; any
 /// other session has no front to read.
-fn unreadable_or_unsupported() -> AdapterError {
-    match session_server() {
-        DisplayServer::X11(_) => AdapterError::app_unresponsive("the X11 display"),
-        DisplayServer::Wayland | DisplayServer::Unavailable(_) => {
+fn unreadable_or_unsupported(caps: &SessionCapabilities) -> AdapterError {
+    match caps.desktop() {
+        DesktopTransport::X11Native(_) => AdapterError::app_unresponsive("the X11 display"),
+        DesktopTransport::Wayland(_) | DesktopTransport::BusOnly(_) => {
             AdapterError::not_supported("read_front")
         }
     }
@@ -142,13 +154,29 @@ pub(crate) fn keep_below(window: &FrontWindow, above: &FrontWindow) -> Result<()
     let (id, owner) = client_of(window)?;
     let (sibling, _) = client_of(above)?;
     let deadline = Deadline::detached_after(WRITE_BUDGET.as_millis() as u64)?;
-    restack_window_below(id, sibling, &owner, deadline).map_err(|_| control_failed("restack"))
+    restack_window_below(
+        &SessionCapabilities::current(),
+        id,
+        sibling,
+        &owner,
+        deadline,
+    )
+    .map_err(|_| control_failed("restack"))
+}
+
+static GIVE_BACKS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn give_back_count() -> u64 {
+    GIVE_BACKS.load(Ordering::SeqCst)
 }
 
 pub(crate) fn give_back(window: &FrontWindow) -> Result<(), AdapterError> {
     let (id, owner) = client_of(window)?;
     let deadline = Deadline::detached_after(WRITE_BUDGET.as_millis() as u64)?;
-    activate_window(id, &owner, deadline, true).map_err(|_| control_failed("activation"))
+    activate_window(&SessionCapabilities::current(), id, &owner, deadline, true)
+        .map_err(|_| control_failed("activation"))?;
+    GIVE_BACKS.fetch_add(1, Ordering::SeqCst);
+    Ok(())
 }
 
 #[cfg(test)]

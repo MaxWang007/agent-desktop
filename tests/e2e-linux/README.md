@@ -27,6 +27,7 @@ Keep failed suites for diagnosis; the runner removes a successful suite. Use ano
 - `x11-openbox`: `xdotool`, `wmctrl`, `xclip`, and the openbox binary at `$AGENT_DESKTOP_WM_ROOT/usr/bin/openbox` (`AGENT_DESKTOP_WM_ROOT` defaults to `/`).
 - `x11-mutter`: `gnome-shell`, `xdotool`, `wmctrl`, `xclip`.
 - `wayland`: `gnome-shell`, `wl-copy`, `wl-paste`.
+- `wayland-wlr`: `sway`, `swaymsg`, `wayland-info`, `python3`.
 - The legs also drive the GNOME apps Calculator, Text Editor, Files, Terminal and Settings, and a PyQt6 test window. AT-SPI must be available in the private session.
 
 The runner inherits the caller's tool paths and libraries: supply tools through `PATH` and shared libraries through `LD_LIBRARY_PATH`. Qt legs run under `python3`; set `AGENT_DESKTOP_QT_PYTHON` when PyQt6 lives in a separate interpreter. That does not change the harness interpreter.
@@ -36,6 +37,7 @@ The runner inherits the caller's tool paths and libraries: supply tools through 
 - `--tier x11-openbox`: private Xvfb and openbox.
 - `--tier x11-mutter`: private Xvfb and the private mutter shell wrapper.
 - `--tier wayland`: private bus and a health-gated headless GNOME Wayland shell.
+- `--tier wayland-wlr`: private bus and a health-gated headless wlroots compositor with one 1280x800 output. The gate needs three control-socket output reads and the `wl_output` and `zxdg_output_manager_v1` globals. The shell holds one virtual keyboard for the whole tier (`scripts/private-wlroots-keyboard.py`), because a session with no keyboard gives no window focus and no frame is ever active. The `wlroots` oracle reads outputs and the focused window through the compositor's control socket.
 
 Each tier runs the headless and headed modes registered for that leg. A headed mode on a headless compositor sends synthetic input inside that private session, not to the user's desktop.
 

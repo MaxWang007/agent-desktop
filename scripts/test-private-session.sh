@@ -179,4 +179,13 @@ verdict=ok
 [ "$status" -eq 0 ] || verdict=bad
 check "the mutter shell runs in the session mode without the polkit agent" "$verdict"
 
+# shellcheck disable=SC2016
+"$helper" --screen 1280x1000x24 -- "$mutter" -- sh -c '
+  [ "$(xwininfo -root | sed -n "s/^ *-geometry //p")" = "1280x1000+0+0" ]
+' 2>/dev/null
+status=$?
+verdict=ok
+[ "$status" -eq 0 ] || verdict=bad
+check "the mutter display has the screen size given to the session" "$verdict"
+
 exit "$failed"

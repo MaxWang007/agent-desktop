@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::{AdapterError, ErrorCode, RefEntry};
+use crate::{AdapterError, ErrorCode, RefEntry, SnapshotSurface};
 
 /// The incomplete-and-retryable answer shared by both resolvers: a candidate
 /// that could not be read is not a non-match. `RefEntry` evidence is
@@ -111,6 +111,32 @@ pub(crate) fn absent(entry: &RefEntry) -> AdapterError {
             "retryable": false,
             "complete": true,
             "role": entry.identity.role,
+        }))
+}
+
+/// The answer when the adapter reports that the surface a ref was taken in,
+/// such as a menu, is not open (`details.kind` `surface_absent`): no live
+/// element can match, so the ref is stale, as it is for a closed window. Any
+/// other error, and a window observation, keeps its own answer.
+pub(crate) fn surface_gone(error: AdapterError, entry: &RefEntry) -> AdapterError {
+    let reported_absent = error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        == Some("surface_absent");
+    if !reported_absent || entry.source.source_surface == SnapshotSurface::Window {
+        return error;
+    }
+    AdapterError::stale_ref_because("The surface the ref was taken in is no longer open")
+        .with_suggestion(
+            "Open the surface again (a menu through its opener), take a fresh snapshot of it, and use the new ref.",
+        )
+        .with_details(json!({
+            "kind": "surface_closed",
+            "retryable": false,
+            "complete": true,
+            "surface": entry.source.source_surface,
         }))
 }
 

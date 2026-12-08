@@ -4,10 +4,10 @@
 //! takes the first answer. Adding a source is one file and one line in
 //! `select::displays`. No module outside this one names a concrete source,
 //! and this module never reaches the cursor overlay.
-mod mutter;
+pub(crate) mod mutter;
 mod select;
 mod wayland_output;
 mod x11;
 
 pub(crate) use mutter::LogicalMonitor;
-pub(crate) use select::displays;
+pub(crate) use select::{displays, wayland_displays};

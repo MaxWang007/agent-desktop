@@ -139,14 +139,14 @@ fn each_write_error_row_carries_its_code_and_disposition() {
 }
 
 #[test]
-fn a_spent_deadline_is_uncertain_only_once_the_message_was_sent() {
-    let before = deadline_error(AdapterError::timeout("spent"), false);
+fn a_spent_deadline_is_uncertain_only_in_flight() {
+    let before = deadline_error(AdapterError::timeout("spent"), Phase::BeforeSend);
     assert_eq!(before.code, ErrorCode::Timeout);
     assert_eq!(
         delivery(&before),
         (DeliveryDisposition::NotDelivered, RetryDisposition::Safe)
     );
-    let after = deadline_error(AdapterError::timeout("spent"), true);
+    let after = deadline_error(AdapterError::timeout("spent"), Phase::InFlight);
     assert_eq!(after.code, ErrorCode::Timeout);
     assert_eq!(
         delivery(&after),

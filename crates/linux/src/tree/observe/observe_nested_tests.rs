@@ -1,7 +1,7 @@
 use agent_desktop_core::{AdapterError, Deadline, ErrorCode, ObservationRoot, SnapshotSurface};
 
 use super::tests::{observe_plain, request, rooted_walk, window};
-use crate::system::window::window_id;
+use crate::system::bus::window_id;
 use crate::tree::test_support::helpers::{read_of, words};
 use crate::tree::walk::walker::walk_levels;
 use crate::tree::walk::wrapper::classify;

@@ -1,9 +1,8 @@
+use crate::tree::test_support::helpers::p2p_pair;
 use std::collections::HashMap;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use agent_desktop_core::{Deadline, DeliveryDisposition, DeliverySemantics, ErrorCode};
-use zbus::connection::Builder;
 use zbus::zvariant::{Array, Dict, OwnedValue, Structure, Value};
 
 use super::*;
@@ -112,13 +111,8 @@ fn layout(populated: bool, eager: bool) -> LayoutReply {
 }
 
 fn connection(eager: bool) -> (zbus::Connection, zbus::Connection) {
-    let (client, server) = UnixStream::pair().unwrap();
-    let (client, server) = zbus::block_on(futures_lite::future::zip(
-        Builder::async_io_unix_stream(client).p2p().build(),
-        Builder::async_io_unix_stream(server)
-            .server(zbus::Guid::generate())
-            .unwrap()
-            .p2p()
+    p2p_pair(|builder| {
+        builder
             .serve_at(
                 "/Menu",
                 Menu {
@@ -127,9 +121,7 @@ fn connection(eager: bool) -> (zbus::Connection, zbus::Connection) {
                 },
             )
             .unwrap()
-            .build(),
-    ));
-    (client.unwrap(), server.unwrap())
+    })
 }
 
 fn target() -> TrayTarget {

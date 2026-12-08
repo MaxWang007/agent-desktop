@@ -4,7 +4,7 @@ fn app(pid: u32, name: &str) -> Running {
     Running {
         executable: keys(&[name]),
         pid,
-        instance: format!("boot:{pid}"),
+        instance: format!("0123456789abcdef0123456789abcdef:{pid}"),
         name: name.to_owned(),
     }
 }

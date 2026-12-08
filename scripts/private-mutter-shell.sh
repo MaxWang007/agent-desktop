@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command against a private X11 session managed by mutter (gnome-shell --x11), the window
 # manager of a default GNOME desktop, on its own Xvfb display.
+# The display has the screen size given to private-session.sh --screen.
 # Usage: scripts/private-session.sh -- scripts/private-mutter-shell.sh [--] command [args...]
 # A fresh shell opens Activities Overview when its first window maps. Map an owned primer, wait
 # for that event, and close Overview through its D-Bus property before handing the display to tests.
@@ -53,7 +54,7 @@ for candidate in $(seq 200 249); do
 done
 [ -n "$display" ] || { echo "private-mutter-shell: no free display" >&2; exit 1; }
 
-Xvfb "$display" -screen 0 1280x800x24 -nolisten tcp 9>&- > "$log/xvfb-mutter.log" 2>&1 &
+Xvfb "$display" -screen 0 "${AGENT_DESKTOP_PRIVATE_SCREEN:-1280x800x24}" -nolisten tcp 9>&- > "$log/xvfb-mutter.log" 2>&1 &
 xvfb_pid=$!
 for _ in $(seq 1 50); do
   [ -S "/tmp/.X11-unix/X${display#:}" ] && break

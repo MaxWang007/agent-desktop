@@ -1,16 +1,16 @@
 use crate::system::shell::fake_tree::{SENTINEL, at};
 use crate::tree::AtspiElement;
-use crate::tree::placement::visibility::is_placed;
+use crate::tree::placement::extents::aimable;
 use crate::tree::properties::absence::UNKNOWN_OBJECT;
 use agent_desktop_core::{AdapterError, ErrorCode};
 
 #[test]
 fn extents_name_a_place_only_with_area_and_no_sentinel() {
-    assert!(is_placed(at(0, 0, 72, 32)));
-    assert!(is_placed(at(-10, -1, 60, 84)));
-    assert!(!is_placed(at(0, 0, 0, 32)));
-    assert!(!is_placed(at(0, 0, 10, 0)));
-    assert!(!is_placed(SENTINEL));
+    assert!(aimable(at(0, 0, 72, 32)));
+    assert!(aimable(at(-10, -1, 60, 84)));
+    assert!(!aimable(at(0, 0, 0, 32)));
+    assert!(!aimable(at(0, 0, 10, 0)));
+    assert!(!aimable(SENTINEL));
 }
 
 #[test]

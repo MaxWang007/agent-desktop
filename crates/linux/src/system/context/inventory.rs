@@ -1,16 +1,17 @@
+use crate::system::display::session_capabilities::SessionCapabilities;
 use std::collections::HashSet;
 
 use agent_desktop_core::{AdapterError, AppInventory, AppInventoryQuery, Deadline};
 
 use crate::system::SharedBus;
 use crate::system::app::app_ops::{info, one_entry_per_process, scoped_outcome};
-use crate::system::process::unresponsive::{settle_matches, stopped_target};
+use crate::system::process::process_state::{settle_matches, stopped_target};
 use crate::system::process::{proc_scan::find_running, proc_stat};
-use crate::system::registry::app_outcome::AppOutcome;
 use crate::system::registry::registry_app::RegistryApp;
+use crate::system::registry::registry_frames::AppOutcome;
 use crate::system::registry::registry_frames::RootRead;
 use crate::system::registry::{Registry, read_registry_query};
-use crate::system::signal::signal_inventory::read_selected;
+use crate::system::window::surface_read::{SurfaceRead, read_frames_of};
 
 pub(crate) fn matches(query: AppInventoryQuery<'_>, app: &RegistryApp) -> bool {
     query.admits(&app.app_info())
@@ -24,7 +25,7 @@ pub(crate) fn query(
 ) -> Result<AppInventory, AdapterError> {
     let mut registry = read_registry_query(
         bus,
-        &crate::system::registry::app_query::AppQuery {
+        &crate::system::registry::registry_app::AppQuery {
             pid: None,
             select: &|app| matches(query, app),
             enrich: true,
@@ -39,7 +40,16 @@ pub(crate) fn query(
     let (windows, outcomes) = if matches!(query, AppInventoryQuery::Exact { .. }) {
         (Vec::new(), Vec::new())
     } else {
-        read_selected(bus, &registry, |_| true, deadline)?
+        let SurfaceRead {
+            windows, outcomes, ..
+        } = read_frames_of(
+            bus,
+            &SessionCapabilities::current(),
+            &registry,
+            |_| true,
+            deadline,
+        )?;
+        (windows, outcomes)
     };
     let windowed = windows.into_iter().map(|window| window.app).collect();
     finish(registry, query, &windowed, &outcomes)

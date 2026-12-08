@@ -75,14 +75,7 @@ fn attempt<S: Source>(
 /// leads nowhere, a different role or a destroyed object is settled at once,
 /// so the caller observes afresh instead of waiting. Identity is checked by
 /// the caller's own observation of the returned element.
-pub(crate) fn resolve_anchor<S: Source>(
-    source: &mut S,
-    entry: &RefEntry,
-    deadline: Deadline,
-) -> Result<AtspiElement, AdapterError> {
-    resolve_anchor_from(source, entry, None, deadline)
-}
-
+///
 /// Lands the anchor's path below `base`, an element a caller already verified,
 /// instead of below the window frame. The window gate still runs first.
 pub(crate) fn resolve_anchor_from<S: Source>(

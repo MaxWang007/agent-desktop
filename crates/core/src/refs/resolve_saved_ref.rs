@@ -5,12 +5,17 @@ use crate::{
     locator::live_locator::{ObservationRequest, ObservationRoot, ObservedTree},
     refs::ref_full_predicate::FullPredicate,
     refs::ref_identity::{element_token, tokens_match},
+    refs::ref_landing::RefLanding,
     refs::ref_live_predicate::LivePredicate,
     refs::ref_scope_resolve::{chain_nodes, land_in_scope, match_in_scope},
     refs::resolve_errors::{
         absent, identity_twins, identity_unknown_error, identity_unproven, is_dead_element_token,
+        surface_gone,
     },
 };
+
+#[path = "recorded_window.rs"]
+pub(crate) mod recorded_window;
 
 #[path = "saved_ref_landing.rs"]
 pub(crate) mod saved_ref_landing;
@@ -26,6 +31,9 @@ pub(crate) const WHOLE_WINDOW_DEPTH: u8 = ObservationRequest::MAX_RAW_DEPTH;
 /// re-identification on that platform. When the adapter reports the retained
 /// object destroyed, the ref resolves by its capture proof as a tokenless entry
 /// does, so an app that rebuilds its rows never leaves a unique ref unreachable.
+/// A proof that records only the role is never used that way: a role alone
+/// cannot tell a rebuilt row from a differently labelled replacement, so the
+/// original refusal stands.
 /// Every other entry resolves only when it
 /// was unique at capture and exactly one live element still matches its full
 /// recorded predicate over complete evidence of the window it was captured
@@ -36,19 +44,35 @@ pub fn resolve_saved_ref(
     deadline: Deadline,
     lease: Option<&crate::InteractionLease>,
 ) -> Result<NativeHandle, AdapterError> {
+    resolve_saved_ref_landing(adapter, entry, deadline, lease).map(|(handle, _)| handle)
+}
+
+/// [`resolve_saved_ref`], also naming whether the ref landed on a replacement
+/// found by its capture proof after the adapter reported its token dead.
+pub(crate) fn resolve_saved_ref_landing(
+    adapter: &dyn PlatformAdapter,
+    entry: &RefEntry,
+    deadline: Deadline,
+    lease: Option<&crate::InteractionLease>,
+) -> Result<(NativeHandle, RefLanding), AdapterError> {
     deadline.ensure_remaining()?;
     if element_token(entry).is_none() {
-        return resolve_by_proof(adapter, entry, deadline, lease);
+        return resolve_by_proof(adapter, entry, deadline, lease)
+            .map(|handle| (handle, RefLanding::Original));
     }
     match adapter.resolve_element_strict(entry, deadline) {
         Ok(handle) => {
             crate::actionability::live::verify_grid_cell_handle(adapter, entry, &handle, deadline)?;
-            Ok(handle)
+            Ok((handle, RefLanding::Original))
         }
         Err(error) if is_dead_element_token(&error) => {
             let mut tokenless = entry.clone();
             tokenless.identity.retained_object = None;
+            if FullPredicate::of_entry(&tokenless).mask() == 0 {
+                return Err(error);
+            }
             resolve_by_proof(adapter, &tokenless, deadline, lease)
+                .map(|handle| (handle, RefLanding::Replacement))
         }
         Err(error) => Err(error),
     }
@@ -71,7 +95,7 @@ pub(crate) fn land_saved_ref(
     entry: &RefEntry,
     deadline: Deadline,
 ) -> Result<NativeHandle, AdapterError> {
-    saved_ref_landing::land_saved_ref_counted(adapter, entry, deadline).map(|(handle, _)| handle)
+    saved_ref_landing::land_saved_ref_counted(adapter, entry, deadline).map(|(handle, ..)| handle)
 }
 
 fn refuse_unless_unique(entry: &RefEntry) -> Result<(), AdapterError> {
@@ -103,7 +127,7 @@ pub(crate) fn observe_saved_ref(
     if token.is_none() {
         refuse_unless_unique(entry)?;
     }
-    let window = recorded_window(adapter, entry, deadline)?;
+    let window = recorded_window::recorded_window(adapter, entry, deadline)?;
     let base = TreeOptions {
         surface: entry.source.source_surface,
         force_renderer_accessibility: entry.source.renderer_accessibility_forced,
@@ -117,7 +141,8 @@ pub(crate) fn observe_saved_ref(
         &window,
         lease,
         entry.source.source_window_id.is_some(),
-    )?;
+    )
+    .map_err(|error| surface_gone(error, entry))?;
     let index = saved_ref_node(entry, token, &observed)?;
     let node = observed
         .nodes
@@ -174,83 +199,6 @@ pub(crate) fn confirm_landed(
         IdentityMatch::Unknown => Err(identity_unknown_error(entry)),
         IdentityMatch::NoMatch => Err(absent(entry)),
     }
-}
-
-/// The window the ref was captured from, never another window of the process;
-/// a process-owned ref's owner is its live process, whatever windows it opens.
-/// The surface lookup resolves shell surfaces, the focused window and a recorded
-/// window id; an entry with no window id falls back to the process's windows,
-/// where the generation says which one it was.
-pub(crate) fn recorded_window(
-    adapter: &dyn PlatformAdapter,
-    entry: &RefEntry,
-    deadline: Deadline,
-) -> Result<WindowInfo, AdapterError> {
-    if entry.source.is_process_owned() {
-        return crate::system::app_lookup::live_process_owner(adapter, entry, deadline)
-            .map_err(AppError::into_adapter_error);
-    }
-    if let Some(window_id) = entry.source.source_window_id.as_deref()
-        && let Some(process) = entry.process.identity()
-        && let Some(window) = adapter.recorded_surface_window(
-            process,
-            window_id,
-            entry.source.source_surface,
-            deadline,
-        )?
-    {
-        return Ok(window);
-    }
-    let resolved = crate::snapshot::resolve_window_for_surface(
-        adapter,
-        entry.source.source_app.as_deref(),
-        entry.source.source_window_id.as_deref(),
-        entry.source.source_surface,
-        deadline,
-    );
-    let mut failure = None;
-    match resolved.map_err(AppError::into_adapter_error) {
-        Ok(window) if belongs_to_entry(&window, entry) => return Ok(window),
-        Ok(_) => {}
-        Err(error) if error.code == crate::ErrorCode::WindowNotFound => {}
-        Err(error) => failure = Some(error),
-    }
-    if entry.source.source_window_id.is_some() {
-        return Err(failure.unwrap_or_else(gone));
-    }
-    let listed = adapter.list_windows(
-        &crate::adapter::WindowFilter {
-            focused_only: false,
-            app: entry.source.source_app.clone(),
-        },
-        deadline,
-    )?;
-    listed
-        .into_iter()
-        .find(|window| belongs_to_entry(window, entry))
-        .ok_or_else(|| failure.unwrap_or_else(gone))
-}
-
-fn gone() -> AdapterError {
-    AdapterError::stale_ref_because("The window the ref was captured from is gone")
-}
-
-/// Whether a live window is the one the entry was captured from: the owner kind,
-/// pid and a recorded window id must agree, and process generations must agree
-/// when both sides carry one, since some macOS window records omit it.
-fn belongs_to_entry(window: &WindowInfo, entry: &RefEntry) -> bool {
-    window.is_process_owner() == entry.source.is_process_owned()
-        && window.pid == entry.process.pid
-        && entry
-            .source
-            .source_window_id
-            .as_deref()
-            .is_none_or(|id| window.id == id)
-        && window
-            .process_instance
-            .as_deref()
-            .zip(entry.process.process_instance.as_deref())
-            .is_none_or(|(live, saved)| live == saved)
 }
 
 /// The one observation a tokenless ref is judged by, in the settings resolution
@@ -366,11 +314,9 @@ fn unique_live_match(entry: &RefEntry, observed: &ObservedTree) -> Result<usize,
     match_in_scope(observed, scope, &FullPredicate::of_entry(entry))
         .map_err(|miss| miss.into_error(entry))
 }
-
 #[cfg(test)]
 #[path = "resolve_saved_ref_tests.rs"]
 mod tests;
-
 #[cfg(test)]
 #[path = "resolve_saved_ref_window_tests.rs"]
 mod window_tests;
@@ -390,7 +336,6 @@ mod scope_find_tests;
 #[cfg(test)]
 #[path = "resolve_saved_ref_label_tests.rs"]
 mod label_tests;
-
 #[cfg(test)]
 #[path = "saved_ref_token_tests.rs"]
 mod token_tests;

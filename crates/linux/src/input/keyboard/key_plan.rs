@@ -6,16 +6,6 @@ use super::keysym_step::KeysymStep;
 use crate::input::plan::Plan;
 use crate::input::step::Step;
 
-pub(crate) fn distinct_modifiers(modifiers: &[Modifier]) -> Vec<&Modifier> {
-    let mut seen: Vec<&Modifier> = Vec::new();
-    for modifier in modifiers {
-        if !seen.contains(&modifier) {
-            seen.push(modifier);
-        }
-    }
-    seen
-}
-
 /// One entry per distinct keycode. A generic and a side-specific name for the
 /// same key (`ctrl` and `lctrl` on a layout where both resolve to Control_L)
 /// must not press that keycode twice.
@@ -24,7 +14,7 @@ pub(crate) fn modifier_codes(
     modifiers: &[Modifier],
 ) -> Result<Vec<(Modifier, u8)>, AdapterError> {
     let mut codes: Vec<(Modifier, u8)> = Vec::new();
-    for modifier in distinct_modifiers(modifiers) {
+    for modifier in agent_desktop_core::dedup_stable(modifiers) {
         let code = map
             .modifier_code(modifier)
             .ok_or_else(|| unmapped_modifier(modifier))?;
@@ -88,6 +78,7 @@ pub(crate) fn plan_combo(map: &Keymap, combo: &KeyCombo) -> Result<Plan, Adapter
         return Ok(Plan {
             steps,
             release_origin: None,
+            receiver: None,
         });
     }
     let keysym = keysym_for_key(&combo.key)?;
@@ -122,6 +113,7 @@ pub(crate) fn plan_combo(map: &Keymap, combo: &KeyCombo) -> Result<Plan, Adapter
     Ok(Plan {
         steps,
         release_origin: None,
+        receiver: None,
     })
 }
 

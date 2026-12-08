@@ -11,7 +11,7 @@ fn one_active_candidate_without_x11_evidence_is_the_focused_window() {
         RootRead::Read,
     )];
     let (windows, outcomes, _) = gathered(&registry, |_| true, frames);
-    let pass = pass_over(windows, outcomes, Vec::new(), &X11State::Unavailable);
+    let pass = pass_over(windows, outcomes, Vec::new(), &X11Read::Unavailable);
     assert_eq!(pass.candidates, [0]);
     assert_eq!(pass.focused, Some(0));
 }
@@ -27,7 +27,7 @@ fn two_active_candidates_without_x11_evidence_name_no_focused_window() {
         RootRead::Read,
     )];
     let (windows, outcomes, _) = gathered(&registry, |_| true, frames);
-    let pass = pass_over(windows, outcomes, Vec::new(), &X11State::Unavailable);
+    let pass = pass_over(windows, outcomes, Vec::new(), &X11Read::Unavailable);
     assert_eq!(pass.candidates, [0, 1]);
     assert_eq!(pass.focused, None);
 }
@@ -53,10 +53,10 @@ fn an_active_window_no_client_claims_is_not_a_candidate() {
         hidden: false,
         shadow: (0, 0, 0, 0),
     }];
-    let state = X11State::Ready {
+    let state = X11Read::Ready(ClientList {
         active: None,
         clients,
-    };
+    });
     let pass = pass_over(windows, outcomes, Vec::new(), &state);
     assert!(pass.candidates.is_empty());
     assert_eq!(pass.focused, None);
@@ -122,10 +122,10 @@ fn an_active_window_with_a_client_keeps_its_candidacy() {
         hidden: false,
         shadow: (0, 0, 0, 0),
     }];
-    let state = X11State::Ready {
+    let state = X11Read::Ready(ClientList {
         active: Some(0x40_0003),
         clients,
-    };
+    });
     let pass = pass_over(windows, outcomes, Vec::new(), &state);
     assert_eq!(pass.candidates, [0]);
     assert_eq!(pass.focused, Some(0));

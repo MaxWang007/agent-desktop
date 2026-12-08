@@ -7,7 +7,7 @@ use crate::tree::vocabulary::role_numbers::{
     CHECK_BOX, CHECK_MENU_ITEM, PASSWORD_TEXT, PUSH_BUTTON, PUSH_BUTTON_MENU, RADIO_BUTTON,
     RADIO_MENU_ITEM, TOGGLE_BUTTON,
 };
-use crate::tree::vocabulary::state_bits::{
+use crate::tree::vocabulary::states::{
     CHECKABLE, CHECKED, ENABLED, EXPANDABLE, EXPANDED, FOCUSED, INDETERMINATE, INVALID_ENTRY,
     PRESSED, READ_ONLY, REQUIRED, SENSITIVE, SHOWING, StateBits,
 };

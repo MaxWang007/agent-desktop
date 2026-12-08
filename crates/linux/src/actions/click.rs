@@ -6,21 +6,21 @@ use agent_desktop_core::{
 };
 use serde_json::json;
 
-use super::action_call::{do_action, resolve_verb};
-use super::context::Target;
+use super::call::Target;
+use super::call::{do_action_at, resolve_verb};
+use super::select::container_target;
 use super::toggle_state::toggle_reporting;
 use super::write::mutation::WriteReply;
-use crate::actions::chain::run_semantic_chain;
+use crate::actions::call::run_semantic_chain;
 use crate::system::within;
 use crate::tree::capabilities::action_names::{click_verbs, toggle_verbs, verbs_for};
 use crate::tree::capabilities::action_read::{NodeView, read_node_view};
-use crate::tree::capabilities::capability_rules::carries_checked;
-use crate::tree::vocabulary::role_numbers::{TABLE_CELL, TOGGLE_BUTTON};
-use crate::tree::vocabulary::state_bits::{HAS_POPUP, SELECTABLE};
-use crate::tree::{AtspiElement, atspi_element, element::ancestry, list_children};
+use crate::tree::vocabulary::role_numbers::TABLE_CELL;
+use crate::tree::vocabulary::role_numbers::carries_checked;
+use crate::tree::vocabulary::states::{HAS_POPUP, SELECTABLE};
+use crate::tree::{AtspiElement, element::ancestry, list_children};
 
 pub(super) const POLL_STEP: Duration = Duration::from_millis(50);
-pub(super) const POPUP_STEP: Duration = Duration::from_millis(50);
 pub(super) const POPUP_SETTLE: Duration = Duration::from_millis(1500);
 const CLICK_SETTLE: Duration = Duration::from_millis(300);
 const INNER_TOGGLE_SCAN: usize = 4;
@@ -66,10 +66,26 @@ pub(super) fn invoke_verb(
     names: &[String],
     verbs: &[&str],
 ) -> Result<WriteReply, AdapterError> {
-    if resolve_verb(names, verbs).is_none() {
-        return Err(no_semantic_verb(action));
+    let index = resolve_verb(names, verbs).ok_or_else(|| no_semantic_verb(action))?;
+    do_action_at(target, index)
+}
+
+pub(super) fn invoke_through(
+    target: &Target<'_>,
+    inner: Option<&NativeHandle>,
+    action: &Action,
+    names: &[String],
+    verbs: &[&str],
+) -> Result<WriteReply, AdapterError> {
+    match inner {
+        Some(inner) => {
+            let child = container_target(target, inner)?;
+            let child_view = child.view()?;
+            let child_names = names_of(&child_view)?;
+            invoke_verb(&child, action, child_names, verbs)
+        }
+        None => invoke_verb(target, action, names, verbs),
     }
-    do_action(target, names, verbs)
 }
 
 pub(super) fn deliver(
@@ -96,29 +112,14 @@ pub(super) fn run_single_rung(
     run_semantic_chain(action, &mut rungs, deadline, SUGGESTION)
 }
 
-pub(super) struct Inner {
-    handle: NativeHandle,
-}
-
-impl Inner {
-    pub(super) fn target<'a>(&'a self, parent: &Target<'a>) -> Result<Target<'a>, AdapterError> {
-        Ok(Target {
-            bus: parent.bus,
-            handle: &self.handle,
-            element: atspi_element(&self.handle)?,
-            deadline: parent.deadline,
-        })
-    }
-}
-
 fn is_inner_toggle(role: Option<u32>, has_verb: bool) -> bool {
-    role == Some(TOGGLE_BUTTON) && has_verb
+    role.is_some_and(carries_checked) && has_verb
 }
 
 pub(super) fn popup_inner(
     target: &Target<'_>,
     verbs: &[&str],
-) -> Result<Option<Inner>, AdapterError> {
+) -> Result<Option<NativeHandle>, AdapterError> {
     let connection = target.bus.get(target.deadline)?;
     let element = target.element;
     let children = within(target.deadline, async {
@@ -135,7 +136,7 @@ pub(super) fn popup_inner(
             .action_names()
             .is_some_and(|names| resolve_verb(names, verbs).is_some());
         if is_inner_toggle(view.role(), has_verb) {
-            return Ok(Some(Inner { handle }));
+            return Ok(Some(handle));
         }
     }
     Ok(None)
@@ -195,7 +196,7 @@ pub(crate) fn can_click_view(view: &NodeView) -> bool {
         )
 }
 
-fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, AdapterError> {
+pub(crate) fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, AdapterError> {
     let view = target.view()?;
     if matches!(action, Action::Click)
         && let Some(result) = super::native_menu::try_click(target, &view)?
@@ -222,8 +223,9 @@ fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, Adapte
         Action::Click => click_verbs(view.role()),
         _ => verbs_for(action),
     };
-    let (budget, step) = if opens_popup(&view) {
-        (POPUP_SETTLE, POPUP_STEP)
+    let container = matches!(action, Action::Click) && view.is_toggle_container();
+    let (budget, step) = if opens_popup(&view) || container {
+        (POPUP_SETTLE, POLL_STEP)
     } else {
         (CLICK_SETTLE, POLL_STEP)
     };
@@ -236,26 +238,18 @@ fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, Adapte
     if click_selects_through_parent(view.role(), click_verb, view.state(SELECTABLE))
         && matches!(action, Action::Click)
     {
-        return match super::select::select_parent::select_by_parent(target, &view)? {
+        return match super::select::select_verb::select_by_parent(target, &view)? {
             Some(result) => Ok(result),
             None => Err(no_semantic_verb(action)),
         };
     }
-    let inner = if own_verb || !opens_popup(&view) {
+    let inner = if own_verb || !(opens_popup(&view) || container) {
         None
     } else {
         popup_inner(target, verbs)?
     };
     let run = || {
-        let reply = match &inner {
-            Some(inner) => {
-                let child = inner.target(target)?;
-                let child_view = child.view()?;
-                let child_names = names_of(&child_view)?;
-                invoke_verb(&child, action, child_names, verbs)
-            }
-            None => invoke_verb(target, action, names, verbs),
-        };
+        let reply = invoke_through(target, inner.as_ref(), action, names, verbs);
         deliver(reply, || {
             before.as_ref().and_then(|before| {
                 target.deadline.poll_until(
@@ -279,14 +273,6 @@ fn activate(target: &Target<'_>, action: &Action) -> Result<ActionResult, Adapte
     } else {
         run_single_rung(action, target.deadline, run)
     }
-}
-
-pub(crate) fn click(target: &Target<'_>) -> Result<ActionResult, AdapterError> {
-    activate(target, &Action::Click)
-}
-
-pub(crate) fn right_click(target: &Target<'_>) -> Result<ActionResult, AdapterError> {
-    activate(target, &Action::RightClick)
 }
 
 #[cfg(test)]

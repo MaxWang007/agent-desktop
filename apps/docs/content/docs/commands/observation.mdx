@@ -207,6 +207,8 @@ agent-desktop screenshot --screen 0 screen.png
 
 Errors specific to `screenshot`: `PERM_DENIED` without screen-capture permission; `INVALID_ARGS` for `--screen` with a window selector, an out-of-range index, or an unwritable `PATH`; `WINDOW_NOT_FOUND` or `APP_NOT_FOUND` for an unknown target. On Linux, a covered window on a non-compositing window manager fails with `ACTION_FAILED` and `details.reason: "covered"`, and a display capture under a compositing one returns `PLATFORM_NOT_SUPPORTED`.
 
+On Linux, a window capture covers the window's `list-windows` `bounds`: the area the application draws, without the window manager's title bar or border. The image has the size of `bounds`, and image pixel (px, py) is screen point (`bounds.x + px`, `bounds.y + py`).
+
 Platform limits: macOS needs Screen Recording permission, and Wayland asks for portal consent. See [macOS](/desktop/platforms/macos) and [Linux](/desktop/platforms/linux).
 
 ## list-displays

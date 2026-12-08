@@ -8,8 +8,7 @@ use zbus::zvariant::OwnedValue;
 use crate::system::bus::bus_deadline::within;
 use crate::system::bus::bus_slice::within_slice;
 use crate::system::bus::session_bus::SessionBus;
-use crate::system::display::decide;
-use crate::system::display::display_server::DisplayServer;
+use crate::system::display::wayland_displays;
 
 const SERVICE: &str = "org.gnome.Mutter.DisplayConfig";
 const PATH: &str = "/org/gnome/Mutter/DisplayConfig";
@@ -18,7 +17,7 @@ const LOGICAL_LAYOUT: u32 = 1;
 
 /// The share of a session listing a Mutter probe may take: a compositor that
 /// does not answer within it is absent, so the next source still runs.
-pub(super) const OPTIONAL_SLICE: Duration = Duration::from_millis(500);
+const OPTIONAL_SLICE: Duration = Duration::from_millis(500);
 
 /// One logical monitor as Mutter reports it. The reply carries position,
 /// scale, transform, the primary flag and the connectors driving it, but no
@@ -106,7 +105,7 @@ fn desktop_size(
     ))
 }
 
-fn unknown_transform(transform: u32) -> AdapterError {
+pub(crate) fn unknown_transform(transform: u32) -> AdapterError {
     AdapterError::new(
         ErrorCode::PlatformNotSupported,
         format!("The compositor reports monitor transform {transform}, which this tool cannot turn"),
@@ -164,51 +163,32 @@ fn open_session(
 /// What one Mutter probe saw inside its slice: `Ok(None)` when the bus or the
 /// call did not answer in time, the reply this tool could not turn as an
 /// error, and the monitors when they arrived.
-fn state_within(
-    session: Connection,
+fn probe(
     deadline: Deadline,
-    slice: Duration,
 ) -> Result<Option<Result<Vec<LogicalMonitor>, AdapterError>>, AdapterError> {
+    let Some(session) = open_session(deadline.capped(OPTIONAL_SLICE), deadline)? else {
+        return Ok(None);
+    };
     within(deadline, async {
-        Ok(within_slice(slice, get_current_state(session)).await)
+        Ok(within_slice(OPTIONAL_SLICE, get_current_state(session)).await)
     })
     .map(Option::flatten)
 }
 
-/// The Wayland answer from what the probe saw: a reply this tool cannot turn
-/// stays an error, and a slice that ran out is no answer, so the `wl_output`
-/// source still runs with the rest of the deadline.
-fn decided(
-    answered: Option<Result<Vec<LogicalMonitor>, AdapterError>>,
-) -> Result<Option<Vec<LogicalMonitor>>, AdapterError> {
-    match answered {
-        Some(reply) => reply.map(Some),
-        None => Ok(None),
-    }
-}
-
 /// The compositor's logical monitor list on a Wayland session. Only the
 /// deadline itself and a monitor this tool cannot turn are errors; a Mutter
-/// that spends its slice without answering is absent.
+/// that spends its slice without answering is absent, so the `wl_output`
+/// source still runs with the rest of the deadline.
 fn logical_monitors(deadline: Deadline) -> Result<Option<Vec<LogicalMonitor>>, AdapterError> {
-    let Some(session) = open_session(deadline.capped(OPTIONAL_SLICE), deadline)? else {
-        return Ok(None);
-    };
-    decided(state_within(session, deadline, OPTIONAL_SLICE)?)
+    probe(deadline)?.transpose()
 }
 
-/// Like `logical_monitors`, but a Mutter that does not answer within `slice`
-/// is reported as absent instead of spending the caller's budget, and so is a
-/// reply this tool cannot use: an X11 listing reads its bounds from RandR and
-/// takes only the scales from here.
+/// Like `logical_monitors`, but a reply this tool cannot use is absent too: an
+/// X11 listing reads its bounds from RandR and takes only the scales from here.
 pub(super) fn logical_monitors_within(
     deadline: Deadline,
-    slice: Duration,
 ) -> Result<Option<Vec<LogicalMonitor>>, AdapterError> {
-    let Some(session) = open_session(deadline.capped(slice), deadline)? else {
-        return Ok(None);
-    };
-    Ok(state_within(session, deadline, slice)?.and_then(Result::ok))
+    Ok(probe(deadline)?.and_then(Result::ok))
 }
 
 /// The displays Mutter reports on a Wayland session.
@@ -216,7 +196,7 @@ pub(super) fn displays(deadline: Deadline) -> Result<Option<Vec<DisplayInfo>>, A
     let Some(logical) = logical_monitors(deadline)? else {
         return Ok(None);
     };
-    decide(DisplayServer::Wayland, None, Some(logical)).map(Some)
+    Ok(Some(wayland_displays(logical)))
 }
 
 #[cfg(test)]

@@ -15,25 +15,25 @@ const WITHIN: Duration = Duration::from_millis(300);
 fn the_runtime_directory_falls_back_to_the_login_directory_the_user_owns() {
     let root = ScratchDir::new("endpoint-login");
     let uid = rustix::process::getuid().as_raw();
-    fs::create_dir_all(root.join(&uid.to_string())).unwrap();
+    fs::create_dir_all(root.join(uid.to_string())).unwrap();
     fs::set_permissions(
-        root.join(&uid.to_string()),
+        root.join(uid.to_string()),
         fs::Permissions::from_mode(0o700),
     )
     .unwrap();
     assert_eq!(
         runtime_directory(None, root.path(), uid),
-        Some(root.join(&uid.to_string()))
+        Some(root.join(uid.to_string()))
     );
     assert_eq!(runtime_directory(None, root.path(), uid + 1), None);
     assert_eq!(
         runtime_directory(Some("/named".into()), root.path(), uid),
-        Some(root.join(&uid.to_string())),
+        Some(root.join(uid.to_string())),
         "a named directory that does not exist is not a directory to trust"
     );
     assert_eq!(
         runtime_directory(Some("relative".into()), root.path(), uid),
-        Some(root.join(&uid.to_string())),
+        Some(root.join(uid.to_string())),
         "a relative XDG_RUNTIME_DIR is not a directory to trust"
     );
 }
@@ -58,6 +58,13 @@ fn a_named_runtime_directory_must_be_private_to_the_user() {
         "an XDG_RUNTIME_DIR other users can write is not a directory to trust"
     );
     fs::set_permissions(&wide, fs::Permissions::from_mode(0o700)).unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&wide, &link).unwrap();
+    assert_eq!(
+        runtime_directory(Some(link.into_os_string()), &login, uid),
+        Some(login.join(uid.to_string())),
+        "a symlink can be pointed elsewhere after the check"
+    );
     assert_eq!(
         runtime_directory(Some(wide.clone().into_os_string()), &login, uid),
         Some(wide)
@@ -189,7 +196,10 @@ fn a_peer_that_drips_bytes_is_cut_off_at_the_total_time_limit() {
 fn only_a_draw_request_with_a_control_is_accepted() {
     let control = CursorOverlayControl::hide("s".into());
     let request = draw_request(&control).unwrap();
-    assert_eq!(parse_request(request.clone()).unwrap(), control);
+    assert_eq!(
+        parse_request(request.clone()).unwrap(),
+        Request::Draw(Box::new(control.clone()))
+    );
     let mut renamed = request.clone();
     renamed["method"] = json!("type");
     let mut extra = request.clone();
@@ -203,6 +213,24 @@ fn only_a_draw_request_with_a_control_is_accepted() {
         bare,
         json!([]),
         json!({"method": 7}),
+    ] {
+        assert!(parse_request(refused.clone()).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_hold_and_a_release_are_accepted_with_exactly_their_own_fields() {
+    let bound = Duration::from_millis(750);
+    assert_eq!(
+        parse_request(hold_request(bound)).unwrap(),
+        Request::Hold { bound }
+    );
+    assert_eq!(parse_request(release_request()).unwrap(), Request::Release);
+    for refused in [
+        json!({"method": HOLD_METHOD}),
+        json!({"method": HOLD_METHOD, "bound_ms": "soon"}),
+        json!({"method": HOLD_METHOD, "bound_ms": 5, "extra": 1}),
+        json!({"method": RELEASE_METHOD, "bound_ms": 5}),
     ] {
         assert!(parse_request(refused.clone()).is_err(), "{refused}");
     }

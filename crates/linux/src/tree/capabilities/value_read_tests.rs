@@ -6,7 +6,7 @@ use crate::tree::test_support::helpers::words;
 use crate::tree::vocabulary::role_numbers::{
     COMBO_BOX, ENTRY, PANEL, PASSWORD_TEXT, PROGRESS_BAR, PUSH_BUTTON, SLIDER, TEXT,
 };
-use crate::tree::vocabulary::state_bits::EDITABLE;
+use crate::tree::vocabulary::states::EDITABLE;
 use crate::tree::{AtspiElement, Field, RawNode};
 
 fn node(role: u32, interfaces: &[&str], state_bits: &[u32]) -> RawNode {
@@ -90,7 +90,7 @@ fn a_node_whose_role_read_failed_has_an_unknown_value_source() {
 fn unread_value_prerequisites_cannot_verify_a_click_effect() {
     use crate::tree::capabilities::action_read::NodeView;
     use crate::tree::observe::node_evidence::{NodeEvidence, evidence_for};
-    use crate::tree::properties::liveness::Liveness;
+    use crate::tree::properties::absence::Liveness;
     use crate::tree::test_support::helpers::read_of;
     use zbus::connection::Builder;
 

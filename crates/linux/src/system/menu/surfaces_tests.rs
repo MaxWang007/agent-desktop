@@ -76,8 +76,8 @@ fn a_failed_menu_scan_keeps_the_window_and_sheet_entries_and_marks_the_menu_unre
 
 #[test]
 fn a_nested_dialog_lists_one_sheet_entry_on_its_own_id_beside_its_windows_entries() {
-    use crate::system::menu::nested_surface::Nested;
-    use crate::system::menu::surface_scan::NestedScan;
+    use crate::system::menu::menu_surface::Nested;
+    use crate::system::menu::surfaces::NestedScan;
     let scan = NestedScan {
         found: vec![Nested {
             window: 0,
@@ -106,7 +106,7 @@ fn a_nested_dialog_lists_one_sheet_entry_on_its_own_id_beside_its_windows_entrie
 
 #[test]
 fn a_window_whose_tree_was_not_read_in_full_names_the_sheet_kind_unclassified() {
-    use crate::system::menu::surface_scan::NestedScan;
+    use crate::system::menu::surfaces::NestedScan;
     let windows = [window("w-1", "A", false), window("w-2", "B", false)];
     let scan = NestedScan {
         found: Vec::new(),
@@ -122,7 +122,7 @@ fn a_window_whose_tree_was_not_read_in_full_names_the_sheet_kind_unclassified() 
 
 #[test]
 fn an_empty_incomplete_scan_is_unknown_not_a_timeout() {
-    use crate::system::menu::surface_scan::NestedScan;
+    use crate::system::menu::surfaces::NestedScan;
 
     let scan = NestedScan {
         found: Vec::new(),
@@ -136,8 +136,8 @@ fn an_empty_incomplete_scan_is_unknown_not_a_timeout() {
 
 #[test]
 fn an_incomplete_scan_still_reports_the_dialog_it_saw() {
-    use crate::system::menu::nested_surface::Nested;
-    use crate::system::menu::surface_scan::NestedScan;
+    use crate::system::menu::menu_surface::Nested;
+    use crate::system::menu::surfaces::NestedScan;
 
     let scan = NestedScan {
         found: vec![Nested {

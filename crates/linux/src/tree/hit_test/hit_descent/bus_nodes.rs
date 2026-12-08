@@ -1,17 +1,16 @@
 use agent_desktop_core::{AdapterError, Deadline};
 use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::zvariant::OwnedObjectPath;
 
 use super::{Described, Hit, NodeSource};
-use crate::system::{ACCESSIBLE_INTERFACE, PROPERTIES_INTERFACE, within};
+use crate::system::{ACCESSIBLE_INTERFACE, within};
 use crate::tree::element::child_view::{is_child_at_own_index, presented_children};
-use crate::tree::hit_test::hit_guard::has_no_geometry;
-use crate::tree::properties::node_read::call;
+use crate::tree::placement::extents::has_no_geometry;
+use crate::tree::properties::absence::parent_address;
+use crate::tree::properties::node_read::{call, is_null_object, read_name};
 use crate::tree::surfaces::window_extents::{WINDOW_COORDINATES, read_component_extents_async};
-use crate::tree::vocabulary::state_bits::{SHOWING, StateBits};
+use crate::tree::vocabulary::states::{SHOWING, StateBits};
 use crate::tree::{AtspiElement, COMPONENT_INTERFACE, Extents};
-
-const NULL_PATH: &str = "/org/a11y/atspi/null";
 
 /// The bus behind a descent. Every call races the deadline.
 /// L41-25: Qt uses screen reads translated by the calibrated window origin.
@@ -22,29 +21,11 @@ pub(crate) struct BusNodes<'a> {
 }
 
 fn named(bus: String, path: String, owner: &AtspiElement) -> Hit {
-    if bus.is_empty() || path == NULL_PATH {
+    if is_null_object(&bus, &path) {
         Hit::Null
     } else {
         Hit::Object(AtspiElement::new(bus, path, owner.pid()))
     }
-}
-
-async fn string_property(
-    connection: &Connection,
-    node: &AtspiElement,
-    name: &'static str,
-) -> Option<String> {
-    let reply = call(
-        connection,
-        node,
-        PROPERTIES_INTERFACE,
-        "Get",
-        &(ACCESSIBLE_INTERFACE, name),
-    )
-    .await
-    .ok()?;
-    let value = reply.body().deserialize::<OwnedValue>().ok()?;
-    value.downcast_ref::<&str>().ok().map(str::to_owned)
 }
 
 impl BusNodes<'_> {
@@ -75,7 +56,7 @@ impl NodeSource for BusNodes<'_> {
             (point, WINDOW_COORDINATES)
         };
         within(self.deadline, async {
-            if !crate::tree::properties::interface_support::supports(
+            if !crate::tree::properties::interface_reads::supports(
                 self.connection,
                 from,
                 COMPONENT_INTERFACE,
@@ -110,24 +91,10 @@ impl NodeSource for BusNodes<'_> {
         node: &AtspiElement,
     ) -> Result<Option<AtspiElement>, AdapterError> {
         within(self.deadline, async {
-            let Ok(reply) = call(
-                self.connection,
-                node,
-                PROPERTIES_INTERFACE,
-                "Get",
-                &(ACCESSIBLE_INTERFACE, "Parent"),
-            )
-            .await
-            else {
+            let Some((bus, path)) = parent_address(self.connection, node).await else {
                 return Ok(None);
             };
-            let Ok(value) = reply.body().deserialize::<OwnedValue>() else {
-                return Ok(None);
-            };
-            let Ok((bus, path)) = <(String, OwnedObjectPath)>::try_from(value) else {
-                return Ok(None);
-            };
-            let Hit::Object(parent) = named(bus, path.to_string(), node) else {
+            let Hit::Object(parent) = named(bus, path, node) else {
                 return Ok(None);
             };
             let Ok((children, whole)) = presented_children(self.connection, &parent).await else {
@@ -172,15 +139,16 @@ impl NodeSource for BusNodes<'_> {
             .ok()
             .and_then(|message| message.body().deserialize::<String>().ok())
             .filter(|role| !role.is_empty());
-            let name = string_property(self.connection, node, "Name")
+            let name = read_name(self.connection, node)
                 .await
+                .flatten()
                 .filter(|name| !name.is_empty());
             let coordinates = if self.screen_origin.is_some() {
                 0
             } else {
                 WINDOW_COORDINATES
             };
-            let without_component = match crate::tree::properties::interface_support::supports(
+            let without_component = match crate::tree::properties::interface_reads::supports(
                 self.connection,
                 node,
                 COMPONENT_INTERFACE,
@@ -200,7 +168,7 @@ impl NodeSource for BusNodes<'_> {
             };
             let window_extents = component_extents.and_then(|rect| match self.screen_origin {
                 Some(origin) => {
-                    crate::tree::placement::frame_geometry::window_point(origin, (rect.x, rect.y))
+                    crate::tree::placement::calibrate::window_point(origin, (rect.x, rect.y))
                         .map(|(x, y)| Extents { x, y, ..rect })
                 }
                 None => Some(rect),

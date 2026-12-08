@@ -7,9 +7,10 @@ use agent_desktop_core::{
 };
 
 use super::{SettleHost, observe_with};
-use crate::system::window::window_id;
+use crate::system::bus::window_id;
 use crate::tree::test_support::helpers::read_of;
 use crate::tree::vocabulary::role_numbers::{DOCUMENT_WEB, PUSH_BUTTON};
+use crate::tree::walk::WalkBudget;
 use crate::tree::walk::walker::walk_levels;
 use crate::tree::walk::wrapper::classify;
 use crate::tree::{AtspiElement, Expansion, ObservedRead, Walk, WalkLimits};
@@ -94,6 +95,7 @@ fn observe_limited(limits: &WalkLimits, ms: u64, pause_ms: u64) -> (usize, bool)
             walker: &mut walker,
             place: &mut |_| Ok(()),
             is_web_process: &|_| Ok(true),
+            reports_view_ids: &|_| false,
             stopped: &|_| false,
             pause: &mut pause,
         },
@@ -133,6 +135,7 @@ fn observe(web: bool, document: bool, ms: u64, curve: &[Result<usize, AdapterErr
             walker: &mut walker,
             place: &mut |_| Ok(()),
             is_web_process: &|_| Ok(web),
+            reports_view_ids: &|_| false,
             stopped: &|_| false,
             pause: &mut pause,
         },
@@ -169,6 +172,7 @@ fn observe_element(web: bool, curve: &[Result<usize, AdapterError>]) -> usize {
             walker: &mut walker,
             place: &mut |_| Ok(()),
             is_web_process: &|_| Ok(web),
+            reports_view_ids: &|_| false,
             stopped: &|_| false,
             pause: &mut pause,
         },
@@ -255,6 +259,7 @@ fn a_poll_that_finds_the_window_gone_is_window_not_found() {
             walker: &mut walker,
             place: &mut |_| Ok(()),
             is_web_process: &|_| Ok(true),
+            reports_view_ids: &|_| false,
             stopped: &|_| false,
             pause: &mut |_| {},
         },
@@ -266,7 +271,10 @@ fn a_poll_that_finds_the_window_gone_is_window_not_found() {
 #[test]
 fn a_walk_cut_by_the_node_budget_is_returned_without_polling() {
     let limits = WalkLimits {
-        max_nodes: 2,
+        budget: WalkBudget {
+            max_nodes: 2,
+            ..WalkBudget::default()
+        },
         ..WalkLimits::default()
     };
     assert!(!walk_with(&limits, 6).expect("walks").complete);
@@ -305,6 +313,7 @@ fn a_shallow_web_walk_cut_at_the_requested_depth_settles() {
             walker: &mut walker,
             place: &mut |_| Ok(()),
             is_web_process: &|_| Ok(true),
+            reports_view_ids: &|_| false,
             stopped: &|_| false,
             pause: &mut |_| {},
         },
@@ -348,6 +357,7 @@ fn an_identity_only_read_of_a_web_window_walks_once_without_waiting() {
             walker: &mut walker,
             place: &mut |_| Ok(()),
             is_web_process: &|_| panic!("an identity-only read does not ask what the process is"),
+            reports_view_ids: &|_| false,
             stopped: &|_| false,
             pause: &mut pause,
         },

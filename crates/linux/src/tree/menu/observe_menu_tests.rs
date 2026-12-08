@@ -1,14 +1,14 @@
 use agent_desktop_core::ErrorCode;
 
 use super::{outermost, rooted};
-use crate::system::menu::menu_surface::{MenuFamily, MenuPopup};
+use crate::system::menu::menu_surface::MenuPopup;
 use crate::tree::AtspiElement;
 use crate::tree::menu::menu_context::MenuContext;
 
 fn popup(path: &str) -> MenuPopup {
     MenuPopup {
         root: AtspiElement::new(":1.2", path, 7),
-        family: MenuFamily::Qt,
+        top_level: false,
         items: 3,
         context: MenuContext::test(path, 3),
     }

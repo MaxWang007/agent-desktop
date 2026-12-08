@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::system::app::alias_cache::AliasCache;
+use crate::system::app::app_alias::AliasCache;
 use crate::tree::test_support::live_launch::nonce;
 
 pub(super) struct Fixture {

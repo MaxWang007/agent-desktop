@@ -10,6 +10,8 @@
 //! that the element still belongs to the original process instance, so a
 //! recycled process id never receives the dismissal.
 
+use std::sync::Arc;
+
 use std::time::Duration;
 
 use agent_desktop_core::{
@@ -17,26 +19,28 @@ use agent_desktop_core::{
     InteractionLease, InteractionPolicy, KeyCombo, ProcessIdentity, StepMechanism, WindowInfo,
 };
 
-use crate::actions::action_call::resolve_verb;
-use crate::actions::chain::run_semantic_chain;
-use crate::actions::process_check::{judge_frame, judge_owner};
+use crate::actions::call::resolve_verb;
+use crate::actions::call::run_semantic_chain;
+use crate::actions::call::{judge_frame, judge_owner};
 use crate::actions::write::mutation::WriteReply;
+use crate::system::bus::window_id;
+use crate::system::display::session_capabilities::SessionCapabilities;
+use crate::system::process::consent_surface::refuse_consent_surface;
 use crate::system::process::process_facts;
 use crate::system::process::process_lookup::Lookup;
-use crate::system::window::window_id;
 use crate::system::{SharedBus, owner_process_id, within};
 use crate::tree::menu::observe_menu::rooted;
 use crate::tree::properties::toolkit_trust::ToolkitKind;
 use crate::tree::vocabulary::role_numbers::{
     COMBO_BOX, MENU, POPUP_MENU, PUSH_BUTTON, PUSH_BUTTON_MENU, TOGGLE_BUTTON, is_web_document,
 };
-use crate::tree::vocabulary::state_bits::{HAS_POPUP, SHOWING, StateBits};
+use crate::tree::vocabulary::states::{HAS_POPUP, SHOWING};
 use crate::tree::{AtspiElement, ObservedRead, WalkedNode};
 
-#[path = "escape_popup_world.rs"]
-mod world;
+#[path = "escape_popup_txn.rs"]
+mod txn;
 
-use world::PopupWorld;
+use txn::PopupTxn;
 
 const CLOSE_SETTLE: Duration = Duration::from_millis(1000);
 const CLOSE_STEP: Duration = Duration::from_millis(50);
@@ -53,15 +57,6 @@ fn escape_action() -> Action {
     })
 }
 
-fn bits(node: &WalkedNode<ObservedRead>) -> Option<StateBits<'_>> {
-    node.payload
-        .node
-        .traits
-        .states
-        .present()
-        .map(|words| StateBits::new(words))
-}
-
 fn role(node: &WalkedNode<ObservedRead>) -> Option<u32> {
     node.payload.node.traits.role.present().copied()
 }
@@ -70,7 +65,13 @@ fn showing_popup(node: &WalkedNode<ObservedRead>) -> bool {
     !node.in_web_document
         && !is_web_document(role(node))
         && matches!(role(node), Some(MENU | POPUP_MENU))
-        && bits(node).is_some_and(|bits| bits.has(SHOWING))
+        && node
+            .payload
+            .node
+            .traits
+            .states
+            .state_bits()
+            .is_some_and(|bits| bits.has(SHOWING))
 }
 
 /// Whether a native node owns a popup that is visibly open now: a combo box,
@@ -82,7 +83,7 @@ pub(super) fn is_open_owner(node: &WalkedNode<ObservedRead>) -> bool {
     if node.in_web_document || is_web_document(role(node)) {
         return false;
     }
-    let Some(bits) = bits(node) else {
+    let Some(bits) = node.payload.node.traits.states.state_bits() else {
         return false;
     };
     let owner = match role(node) {
@@ -177,7 +178,8 @@ fn verify_element_owner(
 }
 
 fn frames_of(
-    world: &impl PopupWorld,
+    txn: &PopupTxn,
+    live: &dyn Fn(u32) -> Lookup,
     process: &ProcessIdentity,
     window: Option<&WindowInfo>,
     deadline: Deadline,
@@ -185,8 +187,8 @@ fn frames_of(
     let windows = match window {
         Some(window) => vec![window.clone()],
         None => {
-            let windows = world.windows(process.pid.get(), deadline)?;
-            verify_live_process(process, &world.live(process.pid.get()))?;
+            let windows = txn.windows(process.pid.get(), deadline)?;
+            verify_live_process(process, &live(process.pid.get()))?;
             for window in &windows {
                 verify_window_identity(process, window)?;
             }
@@ -212,10 +214,10 @@ pub(super) fn popup_open(owner: &WalkedNode<ObservedRead>) -> Option<bool> {
     if owner.children.iter().any(showing_popup) {
         return Some(true);
     }
-    let unread = bits(owner).is_none()
+    let unread = owner.payload.node.traits.states.state_bits().is_none()
         || owner.truncated
         || owner.children.iter().any(|child| match role(child) {
-            Some(MENU | POPUP_MENU) => bits(child).is_none(),
+            Some(MENU | POPUP_MENU) => child.payload.node.traits.states.state_bits().is_none(),
             Some(_) => false,
             None => true,
         });
@@ -236,31 +238,38 @@ fn popup_outcome(reply: WriteReply, read_closed: impl FnOnce() -> Option<bool>) 
 /// open, which leaves core's refusal as it was; every other result, the
 /// attempt's own failure included, is the answer.
 pub(crate) fn close_transient_surface(
-    bus: &SharedBus,
+    (bus, caps): (&SharedBus, &Arc<SessionCapabilities>),
     process: &ProcessIdentity,
     window: Option<&WindowInfo>,
     _policy: InteractionPolicy,
     lease: &InteractionLease,
 ) -> Result<Option<ActionResult>, AdapterError> {
-    close_popup_with(bus, process, window, lease.deadline())
+    refuse_consent_surface(process.pid.get(), lease.deadline())?;
+    close_popup_with(
+        &PopupTxn { bus, caps },
+        &process_facts::lookup,
+        process,
+        window,
+        lease.deadline(),
+    )
 }
 
 fn close_popup_with(
-    world: &impl PopupWorld,
+    txn: &PopupTxn,
+    live: &dyn Fn(u32) -> Lookup,
     process: &ProcessIdentity,
     window: Option<&WindowInfo>,
     deadline: Deadline,
 ) -> Result<Option<ActionResult>, AdapterError> {
-    verify_live_process(process, &world.live(process.pid.get()))?;
+    verify_live_process(process, &live(process.pid.get()))?;
     if let Some(window) = window {
         verify_window_identity(process, window)?;
     }
     let mut best: Option<(usize, AtspiElement, Option<u32>)> = None;
-    for frame in frames_of(world, process, window, deadline).map_err(not_delivered)? {
-        world
-            .verify_owner(process, &frame, deadline)
+    for frame in frames_of(txn, live, process, window, deadline).map_err(not_delivered)? {
+        txn.verify_owner(process, &frame, deadline)
             .map_err(not_delivered)?;
-        let walk = world.walk(&frame, deadline).map_err(not_delivered)?;
+        let walk = txn.walk(&frame, deadline).map_err(not_delivered)?;
         let mut found = None;
         deepest_open_owner(&walk, 0, &mut found);
         if let Some((depth, node)) = found
@@ -272,25 +281,23 @@ fn close_popup_with(
     let Some((_, owner, owner_role)) = best else {
         return Ok(None);
     };
-    world
-        .verify_owner(process, &owner, deadline)
+    txn.verify_owner(process, &owner, deadline)
         .map_err(not_delivered)?;
-    let (names, verbs) = world
+    let (names, verbs) = txn
         .verbs(&owner, owner_role, deadline)
         .map_err(not_delivered)?;
     if resolve_verb(&names, verbs).is_none() {
         return Ok(None);
     }
     let run = || {
-        world
-            .verify_owner(process, &owner, deadline)
+        txn.verify_owner(process, &owner, deadline)
             .map_err(not_delivered)?;
-        let reply = world.dismiss(&owner, &names, verbs, deadline)?;
+        let reply = txn.dismiss(&owner, &names, verbs, deadline)?;
         Ok(popup_outcome(reply, || {
             deadline.poll_until(
                 CLOSE_SETTLE,
                 CLOSE_STEP,
-                || world.popup_still_open(&owner, deadline).map(|open| !open),
+                || txn.popup_still_open(&owner, deadline).map(|open| !open),
                 |closed| *closed == Some(true),
             )
         }))

@@ -1,12 +1,12 @@
 use super::*;
 use crate::system::launch::choose_window;
 use crate::system::process::process_facts::ProcessFacts;
-use crate::system::process::toolkit_id::ToolkitId;
-use crate::system::registry::app_outcome::AppOutcome;
 use crate::system::registry::registry_app::assemble;
+use crate::system::registry::registry_frames::AppOutcome;
 use crate::system::signal::signal_inventory::pass_over;
-use crate::system::x11::X11State;
+use crate::system::x11::X11Read;
 use crate::tree::AtspiElement;
+use crate::tree::properties::toolkit_id::ToolkitId;
 
 #[test]
 fn residents_require_the_same_canonical_executable_but_not_the_same_arguments() {
@@ -21,7 +21,7 @@ fn residents_require_the_same_canonical_executable_but_not_the_same_arguments() 
             ..requested.clone()
         }),
         pid: 7,
-        instance: "boot:7".to_owned(),
+        instance: "0123456789abcdef0123456789abcdef:7".to_owned(),
         name: "tool".to_owned(),
     };
     assert!(same_executable(Some(&requested), &owner));
@@ -56,7 +56,7 @@ fn an_old_frame_omitted_by_an_incomplete_baseline_cannot_be_a_launch_window() {
     let owner = Running {
         executable: None,
         pid: 5,
-        instance: "boot:9".to_owned(),
+        instance: "0123456789abcdef0123456789abcdef:9".to_owned(),
         name: "tool".to_owned(),
     };
     let registry = Registry {
@@ -80,7 +80,7 @@ fn an_old_frame_omitted_by_an_incomplete_baseline_cannot_be_a_launch_window() {
             read: RootRead::TimedOut,
         }],
         Vec::new(),
-        &X11State::Unavailable,
+        &X11Read::Unavailable,
     );
     let old = agent_desktop_core::WindowInfo {
         id: "w-old".to_owned(),

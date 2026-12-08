@@ -1,40 +1,29 @@
-use agent_desktop_core::{AdapterError, DeliverySemantics, ErrorCode};
+use agent_desktop_core::{
+    ActionResult, AdapterError, Deadline, DeliveryObservation, DeliverySemantics, ErrorCode,
+};
 
-use crate::actions::context::Target;
+use super::select_open::{after_opened, open_combo_of};
+use super::select_popup::Hit;
+use super::select_route::{Pointer, already_satisfied, by_pointer_result, read_verification};
+use crate::actions::call::Target;
+use crate::actions::click::POLL_STEP;
+use crate::actions::select::SELECT_SETTLE;
 use crate::actions::write::mutation::{Fault, WriteKind, WriteReply, fault_of};
 use crate::actions::write::write_call::{Call, invoke};
 use crate::system::{ACCESSIBLE_INTERFACE, within};
+use crate::tree::interfaces::TABLE_INTERFACE;
 use crate::tree::properties::toolkit_trust::{ToolkitKind, is_gecko, kind};
 use crate::tree::vocabulary::role_numbers::TABLE_CELL;
-use crate::tree::vocabulary::state_bits::TRANSIENT;
+use crate::tree::vocabulary::states::TRANSIENT;
 use crate::tree::{AtspiElement, list_children};
 
-const TABLE_INTERFACE: &str = "org.a11y.atspi.Table";
 pub(in crate::actions) const UNPROVEN_INDEX_KIND: &str = "selection_index_unproven";
 
-fn supports_indices(toolkit: &crate::system::process::toolkit_id::ToolkitId) -> bool {
+fn supports_indices(toolkit: &crate::tree::properties::toolkit_id::ToolkitId) -> bool {
     match kind(toolkit) {
         ToolkitKind::Gtk4 => false,
         ToolkitKind::Other => is_gecko(toolkit),
         _ => true,
-    }
-}
-
-pub(crate) trait IndexLookup {
-    fn accessible_indices(&self) -> bool;
-
-    /// Whether the container answers for exactly the children it presents,
-    /// which is the count an open popup's list gives.
-    fn counted_indices(&self) -> Result<bool, AdapterError>;
-    fn index(&self, item: &AtspiElement) -> Result<i32, AdapterError>;
-    fn child(&self, index: i32) -> Result<(String, String), AdapterError>;
-    fn select(&self, index: i32) -> Result<WriteReply, AdapterError>;
-
-    /// Whether the child found at the index of `item` is `item`. An object
-    /// the toolkit marks transient may be created again at another address,
-    /// so for it the child at its index is the item.
-    fn names_item(&self, item: &AtspiElement, child: &(String, String)) -> bool {
-        child.0 == item.bus_name() && child.1 == item.path()
     }
 }
 
@@ -61,7 +50,7 @@ impl Target<'_> {
                 .call_method(
                     Some(element.bus_name()),
                     element.path(),
-                    Some(super::select_exclusive::SELECTION_INTERFACE),
+                    Some(crate::tree::interfaces::SELECTION_INTERFACE),
                     "IsChildSelected",
                     &(index,),
                 )
@@ -75,12 +64,12 @@ impl Target<'_> {
     }
 }
 
-impl IndexLookup for Target<'_> {
-    fn select(&self, index: i32) -> Result<WriteReply, AdapterError> {
+impl Target<'_> {
+    fn select_child(&self, index: i32) -> Result<WriteReply, AdapterError> {
         invoke(
             self,
             Call {
-                interface: super::select_exclusive::SELECTION_INTERFACE,
+                interface: crate::tree::interfaces::SELECTION_INTERFACE,
                 method: "SelectChild",
                 body: &(index,),
                 kind: WriteKind::SelectChild,
@@ -89,8 +78,8 @@ impl IndexLookup for Target<'_> {
     }
 
     fn names_item(&self, item: &AtspiElement, child: &(String, String)) -> bool {
-        (child.0 == item.bus_name() && child.1 == item.path())
-            || crate::tree::capabilities::action_read::read_node_view(
+        child_names_item(child, item, || {
+            crate::tree::capabilities::action_read::read_node_view(
                 self.bus,
                 &crate::actions::select::handle_of(item),
                 self.deadline,
@@ -98,6 +87,7 @@ impl IndexLookup for Target<'_> {
             .is_ok_and(|view| {
                 view.role() == Some(TABLE_CELL) && view.state(TRANSIENT) == Some(true)
             })
+        })
     }
 
     fn accessible_indices(&self) -> bool {
@@ -168,14 +158,42 @@ impl IndexLookup for Target<'_> {
     }
 }
 
-pub(crate) fn write(
-    lookup: &impl IndexLookup,
-    item: &AtspiElement,
-) -> Result<WriteReply, AdapterError> {
-    lookup.select(resolve(lookup, item)?)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndexProof {
+    Toolkit,
+    ToolkitOrCount,
 }
 
-fn unproven() -> AdapterError {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    Proceed,
+    NeedCount,
+    Refuse,
+}
+
+pub(crate) fn gate(proof: IndexProof, accessible: bool, counted: Option<bool>) -> Gate {
+    match (proof, accessible, counted) {
+        (_, true, _) => Gate::Proceed,
+        (IndexProof::Toolkit, false, _) => Gate::Refuse,
+        (IndexProof::ToolkitOrCount, false, None) => Gate::NeedCount,
+        (IndexProof::ToolkitOrCount, false, Some(true)) => Gate::Proceed,
+        (IndexProof::ToolkitOrCount, false, Some(false)) => Gate::Refuse,
+    }
+}
+
+pub(crate) fn child_names_item(
+    child: &(String, String),
+    item: &AtspiElement,
+    transient_cell: impl FnOnce() -> bool,
+) -> bool {
+    (child.0 == item.bus_name() && child.1 == item.path()) || transient_cell()
+}
+
+pub(crate) fn write(target: &Target<'_>, item: &AtspiElement) -> Result<WriteReply, AdapterError> {
+    target.select_child(resolve(target, item)?)
+}
+
+pub(crate) fn unproven() -> AdapterError {
     AdapterError::new(
         ErrorCode::ActionNotSupported,
         "The container's selection indices cannot be mapped to accessible rows safely",
@@ -190,11 +208,8 @@ fn unproven() -> AdapterError {
 
 /// The index of `item` for a write that also clears the selection: only a
 /// proof the toolkit itself gives is enough.
-pub(crate) fn resolve(lookup: &impl IndexLookup, item: &AtspiElement) -> Result<i32, AdapterError> {
-    if !lookup.accessible_indices() {
-        return Err(unproven());
-    }
-    revalidated(lookup, item)
+pub(crate) fn resolve(target: &Target<'_>, item: &AtspiElement) -> Result<i32, AdapterError> {
+    resolve_with(target, item, IndexProof::Toolkit)
 }
 
 /// The index of `item` in the list of an open popup, whose commit is checked
@@ -209,29 +224,45 @@ pub(crate) fn resolve(lookup: &impl IndexLookup, item: &AtspiElement) -> Result<
 /// the header names another item (probe L41-12), so a select on one needs the
 /// toolkit's own index promise.
 pub(crate) fn resolve_counted(
-    lookup: &impl IndexLookup,
+    target: &Target<'_>,
     item: &AtspiElement,
 ) -> Result<i32, AdapterError> {
-    if !lookup.accessible_indices() && !lookup.counted_indices()? {
-        return Err(unproven());
-    }
-    revalidated(lookup, item)
+    resolve_with(target, item, IndexProof::ToolkitOrCount)
 }
 
 pub(crate) fn write_counted(
-    lookup: &impl IndexLookup,
+    target: &Target<'_>,
     item: &AtspiElement,
 ) -> Result<WriteReply, AdapterError> {
-    lookup.select(resolve_counted(lookup, item)?)
+    target.select_child(resolve_counted(target, item)?)
 }
 
-fn revalidated(lookup: &impl IndexLookup, item: &AtspiElement) -> Result<i32, AdapterError> {
-    let index = lookup.index(item)?;
-    if index >= 0 {
-        let child = lookup.child(index)?;
-        if lookup.names_item(item, &child) {
-            return Ok(index);
-        }
+fn resolve_with(
+    target: &Target<'_>,
+    item: &AtspiElement,
+    proof: IndexProof,
+) -> Result<i32, AdapterError> {
+    let accessible = target.accessible_indices();
+    let counted = match gate(proof, accessible, None) {
+        Gate::NeedCount => Some(target.counted_indices()?),
+        _ => None,
+    };
+    if gate(proof, accessible, counted) == Gate::Refuse {
+        return Err(unproven());
+    }
+    let index = target.index(item)?;
+    let named = if index >= 0 {
+        let child = target.child(index)?;
+        Some(target.names_item(item, &child))
+    } else {
+        None
+    };
+    judge_index(index, named)
+}
+
+pub(crate) fn judge_index(index: i32, child_is_item: Option<bool>) -> Result<i32, AdapterError> {
+    if child_is_item == Some(true) {
+        return Ok(index);
     }
     Err(AdapterError::new(
         ErrorCode::StaleRef,
@@ -240,6 +271,85 @@ fn revalidated(lookup: &impl IndexLookup, item: &AtspiElement) -> Result<i32, Ad
     .with_disposition(DeliverySemantics::not_delivered()))
 }
 
+pub(in crate::actions) fn with_current_row<N: PartialEq, T>(
+    observed: Result<N, AdapterError>,
+    intended: &N,
+    write: impl FnOnce() -> Result<T, AdapterError>,
+) -> Result<T, AdapterError> {
+    if observed.as_ref().ok() != Some(intended) {
+        return Err(AdapterError::new(
+            ErrorCode::StaleRef,
+            "The selection index no longer identifies the intended row",
+        )
+        .with_suggestion("Refresh the snapshot before selecting the row again")
+        .with_disposition(DeliverySemantics::not_delivered()));
+    }
+    write()
+}
+
+pub(in crate::actions) fn verification<N: PartialEq>(
+    combo_value: Option<bool>,
+    item_selected: Option<bool>,
+    selected_row: Option<&N>,
+    intended: &N,
+) -> Option<bool> {
+    if selected_row.is_some_and(|row| row != intended) {
+        return Some(false);
+    }
+    combo_value.or_else(|| selected_row.map(|row| row == intended).or(item_selected))
+}
+
+/// Clicks `row` unless it is selected already, then waits for its `selected`
+/// state: the click is delivered, and verified only by that state.
+fn click_until_selected(
+    row: &AtspiElement,
+    pointer: &dyn Pointer,
+    deadline: Deadline,
+    mut read: impl FnMut() -> Option<bool>,
+) -> Result<ActionResult, AdapterError> {
+    if read() == Some(true) {
+        return Ok(already_satisfied("select"));
+    }
+    let steps = pointer.click(row)?;
+    let selected = deadline.poll_until(SELECT_SETTLE, POLL_STEP, read, |selected| {
+        *selected == Some(true)
+    });
+    by_pointer_result(steps, DeliveryObservation::of_read(selected))
+}
+
+/// Selects a row of a list by clicking it. The row is the child of the list
+/// that holds the match. A row of a collapsed combo is clicked after the
+/// combo is opened by pointer and the row shows.
+pub(in crate::actions) fn click_row(
+    target: &Target<'_>,
+    hit: &Hit<AtspiElement>,
+    display_value: &str,
+    pointer: &dyn Pointer,
+) -> Result<ActionResult, AdapterError> {
+    let row = hit.row.as_ref().unwrap_or(&hit.item);
+    let read = || read_verification(target.bus, target, row, display_value, None);
+    if read() == Some(true) {
+        return Ok(already_satisfied("select"));
+    }
+    let opened = open_combo_of(target, row, pointer)?;
+    after_opened(
+        opened,
+        click_until_selected(row, pointer, target.deadline, read),
+    )
+}
+
 #[cfg(test)]
 #[path = "select_index_tests.rs"]
-mod tests;
+mod select_index_tests;
+
+#[cfg(test)]
+#[path = "select_identity_tests.rs"]
+mod select_identity_tests;
+
+#[cfg(test)]
+#[path = "select_row_tests.rs"]
+mod select_row_tests;
+
+#[cfg(test)]
+#[path = "select_index_seam_tests.rs"]
+mod select_index_seam_tests;

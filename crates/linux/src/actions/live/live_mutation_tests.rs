@@ -3,11 +3,9 @@ use std::sync::{Arc, Mutex};
 use agent_desktop_core::{Deadline, DeliverySemantics, ErrorCode, InteractionPolicy};
 use zbus::zvariant::OwnedObjectPath;
 
-use crate::actions::context::Target;
+use crate::actions::call::Target;
 use crate::system::{SharedBus, within};
-use crate::tree::vocabulary::state_bits::{
-    ENABLED, READ_ONLY, SELECTED, SENSITIVE, SHOWING, VISIBLE,
-};
+use crate::tree::vocabulary::states::{ENABLED, READ_ONLY, SELECTED, SENSITIVE, SHOWING, VISIBLE};
 use crate::tree::{AtspiElement, element::ancestry};
 
 #[derive(Default)]
@@ -55,6 +53,7 @@ impl Accessible {
         }
         if self.role == 31 {
             names.push("org.a11y.atspi.Selection");
+            names.push("org.a11y.atspi.Table");
         }
         names
     }
@@ -215,6 +214,7 @@ fn numeric_read_only_is_refused_before_set_without_requiring_editable() {
         let handle = element.clone().into_native_handle();
         let target = Target {
             bus: &bus,
+            caps: crate::actions::call::test_caps(),
             handle: &handle,
             element: &element,
             deadline: deadline(),
@@ -252,6 +252,7 @@ fn a_selection_failure_after_clear_is_returned_with_partial_delivery() {
         let handle = element.clone().into_native_handle();
         let target = Target {
             bus: &bus,
+            caps: crate::actions::call::test_caps(),
             handle: &handle,
             element: &element,
             deadline: deadline(),
@@ -298,7 +299,6 @@ impl ScrollComponent {
 #[test]
 #[ignore = "private AT-SPI fixture; run through scripts/private-session.sh --wm"]
 fn scroll_to_only_falls_through_for_a_proven_absent_affordance() {
-    use crate::actions::scroll::scroll_into_view::ScrollPort;
     for (mode, expected) in [
         (
             "denied",
@@ -322,8 +322,13 @@ fn scroll_to_only_falls_through_for_a_proven_absent_affordance() {
         .unwrap();
         let element = element(connection.unique_name().unwrap().as_str(), "/scroll");
         let handle = element.clone().into_native_handle();
-        let mut port =
-            crate::actions::scroll::scroll_bus::BusPort::new(&bus, &handle, &element, deadline());
+        let mut port = crate::actions::scroll::scroll_bus::BusPort::new(
+            &bus,
+            crate::actions::call::test_caps(),
+            &handle,
+            &element,
+            deadline(),
+        );
         let outcome = port.scroll_to();
         match expected {
             Some((code, disposition)) => {

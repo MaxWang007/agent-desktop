@@ -1,5 +1,5 @@
 use super::*;
-use crate::actions::select::select_verify::{combo_evidence, commit_unobserved, says_something};
+use crate::actions::select::select_route::{combo_evidence, commit_unobserved, says_something};
 
 #[test]
 fn a_matching_label_with_no_route_is_not_supported_and_not_delivered() {
@@ -71,7 +71,7 @@ fn a_select_on_a_toolkit_that_fires_no_change_event_is_never_verified() {
 
 #[test]
 fn a_selection_state_write_never_reports_the_applications_response_as_verified() {
-    use crate::actions::select::select_verify::state_write_is_unproven;
+    use crate::actions::select::select_route::state_write_is_unproven;
     use agent_desktop_core::{DeliveryObservation, DeliveryOutcome};
     assert_eq!(
         state_write_is_unproven(DeliveryOutcome::Delivered(DeliveryObservation::Verified)),

@@ -2,8 +2,8 @@ use agent_desktop_core::{AdapterError, Deadline, ErrorCode};
 
 use serde_json::json;
 
+use super::kinds::Reach;
 use super::light::{Light, Nodes, same_object};
-use super::reach::Reach;
 use crate::tree::AtspiElement;
 
 const MAX_NODES: usize = 8_000;
