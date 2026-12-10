@@ -3,7 +3,7 @@ use agent_desktop_core::{DeliverySemantics, ErrorCode};
 use super::seam_manager::Step;
 use super::seam_world::*;
 use super::*;
-use crate::tree::test_support::scripted_tree::ScriptedNode;
+use crate::tree::test_support::scripted_tree::{ScriptedApp, ScriptedNode};
 use crate::tree::vocabulary::states::{ACTIVE, ICONIFIED, MODAL, SHOWING, VISIBLE};
 
 #[test]
@@ -271,6 +271,65 @@ fn a_server_that_answers_without_the_managers_stacking_evidence_is_refused_at_on
             assert_eq!(error.code, ErrorCode::ActionFailed);
             assert_eq!(cause_of(&error), Some("manager_evidence_missing"));
             assert!(!error.is_explicitly_retryable());
+            assert_eq!(error.disposition, DeliverySemantics::not_delivered());
+        },
+    );
+}
+
+fn run_wayland(test: &str, spec: Spec, check: impl FnOnce(Result<Activation, AdapterError>)) {
+    with_frame(&format!("{PREFIX}{test}"), spec, |scene, _, window| {
+        let caps = std::sync::Arc::new(SessionCapabilities::for_test(
+            DesktopTransport::Wayland("/nonexistent/wayland-0".into()),
+            None,
+        ));
+        let txn = FocusTxn::new(&scene.bus, window, caps, deadline()).expect("a transaction");
+        check(run(&txn, window, deadline()));
+    });
+}
+
+#[test]
+fn a_wayland_window_without_compositor_activation_proof_stays_refused() {
+    run_wayland(
+        "a_wayland_window_without_compositor_activation_proof_stays_refused",
+        Spec::new(Initial::Client, &[], &[]),
+        |outcome| {
+            let error = outcome.expect_err("no compositor activation proof");
+            assert_eq!(cause_of(&error), Some("wayland_session"));
+            assert_eq!(error.disposition, DeliverySemantics::not_delivered());
+        },
+    );
+}
+
+#[test]
+fn a_wayland_window_that_is_not_the_active_frame_stays_refused() {
+    let mut spec = Spec::new(Initial::Other, &[], &[]);
+    spec.states = vec![SHOWING, VISIBLE];
+    run_wayland(
+        "a_wayland_window_that_is_not_the_active_frame_stays_refused",
+        spec,
+        |outcome| {
+            let error = outcome.expect_err("not active");
+            assert_eq!(cause_of(&error), Some("wayland_session"));
+            assert_eq!(error.disposition, DeliverySemantics::not_delivered());
+        },
+    );
+}
+
+#[test]
+fn a_partial_active_frame_scan_does_not_prove_the_target_is_the_only_active_frame() {
+    let mut peer = ScriptedNode::frame("Peer", &[SHOWING, VISIBLE]);
+    peer.states_fail = true;
+    let mut spec = Spec::new(Initial::Client, &[], &[]);
+    spec.extra_apps = vec![ScriptedApp {
+        name: "peer".to_owned(),
+        frames: vec![peer],
+    }];
+    run_wayland(
+        "a_partial_active_frame_scan_does_not_prove_the_target_is_the_only_active_frame",
+        spec,
+        |outcome| {
+            let error = outcome.expect_err("a partial scan is not proof");
+            assert_eq!(cause_of(&error), Some("wayland_session"));
             assert_eq!(error.disposition, DeliverySemantics::not_delivered());
         },
     );

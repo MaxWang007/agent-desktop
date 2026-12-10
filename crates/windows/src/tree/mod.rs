@@ -3,6 +3,8 @@ pub mod automation;
 pub mod chromium;
 pub mod descriptor;
 pub(crate) mod document_text;
+#[cfg(target_os = "windows")]
+pub(crate) mod echo_text;
 pub(crate) mod effect_witness;
 pub(crate) mod hit_test;
 pub(crate) mod live_read;

@@ -25,7 +25,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_m
     self, ZwlrForeignToplevelManagerV1,
 };
 
-use super::toplevel_hint::{HintMatch, ToplevelHint, classify};
+use super::toplevel_hint::{HintMatch, ToplevelHint, activated_agrees, classify};
 use crate::system::display::session_capabilities::{DesktopTransport, SessionCapabilities};
 use crate::system::display::wayland_registry::{HoldsRegistry, Link, RegistryRecord, open};
 
@@ -60,6 +60,22 @@ pub(crate) fn hint_for(
     match read_path(path, deadline.capped(HINT_READ)) {
         Ok(Some(handles)) => classify(&win.title, None, &handles),
         _ => HintMatch::None,
+    }
+}
+
+/// Whether the compositor's activated toplevel is the one titled like `win`.
+/// No Wayland transport, no answer, or no activation state cannot prove it.
+pub(crate) fn activated_for(
+    caps: &SessionCapabilities,
+    win: &WindowInfo,
+    deadline: Deadline,
+) -> bool {
+    let DesktopTransport::Wayland(path) = caps.desktop() else {
+        return false;
+    };
+    match read_path(path, deadline.capped(HINT_READ)) {
+        Ok(Some(handles)) => activated_agrees(&win.title, &handles),
+        _ => false,
     }
 }
 

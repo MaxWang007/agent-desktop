@@ -37,9 +37,6 @@ fn front_from_read(
     let X11Read::Ready(ClientList { active, clients }) = read else {
         return Err(unreadable_or_unsupported(caps));
     };
-    if active.is_some_and(|id| !clients.iter().any(|client| client.id == id)) {
-        return Err(unreadable_or_unsupported(caps));
-    }
     Ok(view_of(active, &clients, &stack()))
 }
 

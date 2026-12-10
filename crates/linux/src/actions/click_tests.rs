@@ -5,7 +5,7 @@ use agent_desktop_core::{Action, Deadline, DeliveryObservation, DeliverySemantic
 use super::*;
 use crate::adapter::LinuxAdapter;
 use crate::tree::atspi_element;
-use crate::tree::vocabulary::role_numbers::{PUSH_BUTTON, SWITCH, TOGGLE_BUTTON};
+use crate::tree::vocabulary::role_numbers::{CHECK_BOX, PUSH_BUTTON, SWITCH, TOGGLE_BUTTON};
 
 #[test]
 fn a_delivered_write_is_judged_by_the_observed_change() {
@@ -183,4 +183,12 @@ fn activate_on_a_table_cell_is_the_row_activation_and_never_the_selecting_click(
     ));
     assert!(carries_click_verb(Some(PUSH_BUTTON), &names(&["activate"])));
     assert!(!carries_click_verb(Some(PUSH_BUTTON), &names(&["edit"])));
+}
+
+#[test]
+fn an_indeterminate_check_box_click_keeps_the_plain_click_route() {
+    assert!(verified_click_toggle(Some(CHECK_BOX), Some(false)));
+    assert!(verified_click_toggle(Some(CHECK_BOX), None));
+    assert!(!verified_click_toggle(Some(CHECK_BOX), Some(true)));
+    assert!(!verified_click_toggle(Some(PUSH_BUTTON), None));
 }

@@ -47,7 +47,7 @@ fn a_wayland_cursor_refusal_is_explicit_without_x11_fallback() {
 }
 
 #[test]
-#[ignore = "needs scripts/private-session.sh --wm -- scripts/private-wayland-shell.sh --"]
+#[ignore = "needs tests/e2e-linux/session/private-session.sh --wm -- tests/e2e-linux/session/private-wayland-shell.sh --"]
 fn live_wayland_cursor_refusal_reports_unrendered_without_an_x11_window() {
     std::env::var("AGENT_DESKTOP_PRIVATE_SESSION").expect("private desktop");
     assert!(!std::env::var("WAYLAND_DISPLAY").unwrap().is_empty());

@@ -1,0 +1,81 @@
+---
+title: Driving apps with decision models
+navTitle: Decision models
+description: Connect a decision model loop to agent-desktop. Project snapshot elements into bounded candidates, validate the chosen ref, gate execution, and verify delivery.
+---
+
+agent-desktop never embeds a model or calls a remote API. Your caller runs the loop, whether it uses an LLM or a decision model that picks one action from a bounded list of candidates. Read [Observe, act, verify](/desktop/guides/observe-act-verify) first for the CLI contract.
+
+## How a decision model loop works
+
+Each turn runs five steps:
+
+1. **Observe:** check `list-surfaces --app=APP` for open overlays (`alert`, `sheet`, `popover`, `menu`), then run `snapshot --app=APP --surface=TYPE -i --compact` or a window snapshot.
+2. **Project:** collect enabled elements carrying a qualified `ref_id` into compact candidates (`id`, `role`, `name`, `states`, `actions`). Omit `value` when fields can hold private text, and treat screen labels as untrusted data.
+3. **Decide:** POST `{ goal, candidates, history }` over HTTPS to your decision model endpoint and require `{ action, target, confidence, destructive }`.
+4. **Gate:** verify `target` is one of the offered refs, enforce your own caller policy on allowed actions and targets, and stop if confidence is below your threshold or the action requires approval.
+5. **Act and verify:** run `agent-desktop <action> -- <ref>` (passing `--` before positional values and stripping model credentials from the child environment), inspect `data.disposition.delivery`, and confirm the postcondition with `wait` or `is` before acting again.
+
+## Minimal loop example
+
+```javascript
+import { spawnSync } from 'node:child_process';
+
+function desktop(args) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('DECISION_MODEL_')),
+  );
+  const res = spawnSync('agent-desktop', args, { encoding: 'utf8', env, timeout: 30_000 });
+  if (res.error) throw res.error;
+  if (!res.stdout) throw new Error(res.stderr || `agent-desktop exited ${res.status}`);
+  return JSON.parse(res.stdout);
+}
+
+function candidatesFrom(node, out = []) {
+  if (!node) return out;
+  const states = node.states || [];
+  if (node.ref_id && !states.includes('disabled')) {
+    out.push({ id: node.ref_id, role: node.role, name: node.name || '', states, actions: node.available_actions || [] });
+  }
+  for (const child of node.children || []) candidatesFrom(child, out);
+  return out;
+}
+
+export async function runDecisionLoop({ app, goal, endpointUrl, apiKey, maxSteps = 10 }) {
+  const history = [];
+  for (let step = 1; step <= maxSteps; step += 1) {
+    const snap = desktop(['snapshot', `--app=${app}`, '-i', '--compact']);
+    if (!snap.ok) return { stopped: 'observe_failed', error: snap.error };
+    const candidates = candidatesFrom(snap.data.tree);
+
+    const res = await fetch(endpointUrl, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ goal, candidates, history }),
+    });
+    if (!res.ok) throw new Error(`Decision model HTTP ${res.status}`);
+    const choice = await res.json();
+
+    const offered = new Set(candidates.map((c) => c.id));
+    if (typeof choice.confidence !== 'number' || choice.confidence < 0.75) return { stopped: 'confirm', choice };
+    if (choice.action === 'done') return { stopped: 'done', step };
+    if (!offered.has(choice.target) || choice.destructive) return { stopped: 'confirm', choice };
+
+    const args = choice.action === 'set-value'
+      ? ['set-value', '--', choice.target, String(choice.value ?? '')]
+      : [choice.action, '--', choice.target];
+    const result = desktop(args);
+    history.push({ step, action: choice.action, target: choice.target, ok: result.ok, delivery: result.data?.disposition?.delivery });
+
+    if (!result.ok && result.error?.code !== 'STALE_REF') return { stopped: 'action_failed', error: result.error };
+    if (result.ok && result.data?.disposition?.delivery !== 'delivered_verified') {
+      return { stopped: 'verify_postcondition', result };
+    }
+  }
+  return { stopped: 'max_steps' };
+}
+```
+
+On Windows, global npm installs expose `.cmd` and `.ps1` shims at `agent-desktop`, so pass the native `agent-desktop.exe` path instead of enabling a shell. For error recovery and delivery semantics, see [Errors and recovery](/desktop/errors-and-recovery).

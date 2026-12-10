@@ -22,3 +22,6 @@ pub mod target_witness;
 pub mod window_witness;
 pub mod witness_change;
 pub(crate) mod witnessed_action;
+
+pub mod typing_mode;
+pub use typing_mode::TypingMode;

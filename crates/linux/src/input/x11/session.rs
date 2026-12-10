@@ -9,7 +9,8 @@ use agent_desktop_core::{AdapterError, Deadline, ErrorCode, InteractionLease};
 use super::progress::Progress;
 use super::signal_release;
 use super::sink_error::SinkError;
-use super::worker::{self, ABORT_SUGGESTION, Link, Report};
+use super::stream::X11Stream;
+use super::worker::{self, ABORT_SUGGESTION, Link, Report, StreamLink, StreamReply};
 use super::worker_slot::{self, WorkerSlot};
 use super::xtest_sink::XtestSink;
 use crate::input::deliver::{Delivery, Gate};
@@ -19,7 +20,7 @@ use crate::input::keyboard::keymap::Keymap;
 use crate::input::plan::Plan;
 use crate::input::release_state::ReleaseState;
 
-const WORKER_GRACE: Duration = Duration::from_millis(250);
+pub(crate) const WORKER_GRACE: Duration = Duration::from_millis(250);
 const RELEASE_ALLOWANCE: Duration = Duration::from_secs(2);
 
 pub(crate) struct CallEnv<'a> {
@@ -51,6 +52,81 @@ pub(crate) fn run(
             lease: Some(lease),
         },
     )
+}
+
+/// Starts one typing worker that keeps its connection, release journal, and
+/// signal release for a whole echo-paced payload.
+pub(crate) fn start_streaming(
+    display: &str,
+    lease: &InteractionLease,
+) -> Result<X11Stream, AdapterError> {
+    let deadline = lease.deadline();
+    let display = display.to_owned();
+    let cutoff = deadline.remaining() + RELEASE_ALLOWANCE;
+    start_streaming_with(
+        move || XtestSink::connect(&display, deadline, cutoff),
+        CallEnv {
+            deadline,
+            journal_root: runtime_root(),
+            slot: worker_slot::shared(),
+            release_on_signal: true,
+            lease: Some(lease),
+        },
+    )
+}
+
+pub(crate) fn start_streaming_with(
+    open: impl FnOnce() -> Result<XtestSink, AdapterError> + Send + 'static,
+    env: CallEnv<'_>,
+) -> Result<X11Stream, AdapterError> {
+    let CallEnv {
+        deadline,
+        journal_root,
+        slot,
+        release_on_signal,
+        lease,
+    } = env;
+    let claim = slot.claim(deadline)?;
+    let lease = lease.map(retain_lease).transpose()?;
+    let progress = Arc::new(Progress::default());
+    let armed =
+        release_on_signal.then(|| signal_release::arm(Arc::clone(&progress), Arc::clone(&slot)));
+    let (requests_tx, requests) = channel();
+    let (replies, replies_rx) = channel();
+    let (proceed_tx, proceed) = channel();
+    let link = StreamLink {
+        requests,
+        replies,
+        proceed,
+        journal_root,
+    };
+    let worker_progress = Arc::clone(&progress);
+    let spawned = thread::Builder::new()
+        .name("x11-input-stream".to_owned())
+        .spawn(move || {
+            let _claim = claim;
+            let _lease = lease;
+            match open() {
+                Ok(sink) => worker::work_streaming(sink, link, deadline, &worker_progress),
+                Err(error) => {
+                    let _ = link.replies.send(StreamReply::Done(Err(error)));
+                }
+            }
+        });
+    if spawned.is_err() {
+        return Err(AdapterError::internal("The input worker could not start")
+            .with_disposition(agent_desktop_core::DeliverySemantics::not_delivered()));
+    }
+    let mut stream = X11Stream::new(
+        requests_tx,
+        replies_rx,
+        proceed_tx,
+        progress,
+        armed,
+        deadline,
+    );
+    stream.open()?;
+    Ok(stream)
 }
 
 pub(crate) fn live_keymap(display: &str, lease: &InteractionLease) -> Result<Keymap, AdapterError> {

@@ -26,9 +26,9 @@ use crate::input::held_scope::{no_private_runtime, runtime_root};
 use crate::input::held_sweep::reported;
 use crate::input::keyboard::keysym_step::KeysymStep;
 
-const RECOVERY_BUDGET_MS: u64 = 1_000;
+pub(super) const RECOVERY_BUDGET_MS: u64 = 1_000;
 
-static KEPT: SessionSlot<RemoteDesktop> = SessionSlot::new();
+pub(super) static KEPT: SessionSlot<RemoteDesktop> = SessionSlot::new();
 
 /// One flush of edges. The driver gates before it and pauses `settle` after it.
 #[derive(Debug, Clone, PartialEq)]
@@ -129,7 +129,7 @@ pub(crate) fn drive(
 
 /// Whether a plan presses a key that produces text or a command. A modifier
 /// edge is modifier state only and sends no key event.
-fn sent_nothing(error: &AdapterError) -> bool {
+pub(super) fn sent_nothing(error: &AdapterError) -> bool {
     error.disposition == DeliverySemantics::not_delivered()
 }
 
@@ -141,8 +141,8 @@ struct Call<'a> {
 }
 
 pub(crate) struct Keeper<S> {
-    take: fn() -> Option<Kept<S>>,
-    keep: fn(Kept<S>),
+    pub(super) take: fn() -> Option<Kept<S>>,
+    pub(super) keep: fn(Kept<S>),
 }
 
 pub(crate) struct Route<S> {

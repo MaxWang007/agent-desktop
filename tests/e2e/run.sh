@@ -151,7 +151,7 @@ if [ "$fixture_owned" -eq 0 ] || "$bin" close-app "$app" --force >/dev/null 2>&1
     for mode in headless headed; do
         cursor_flags=()
         if [[ "$mode" == headed ]]; then cursor_flags=(--headed); fi
-        if python3 "$repo/scripts/cursor-multi-agent-probe.py" \
+        if python3 "$here/cursor-multi-agent-probe.py" \
             --bin "$raw_bin" \
             --fixture "$fixture_app/Contents/MacOS/AgentDeskFixture" \
             --out "$suite_root/multi-agent-cursor-$mode" "${cursor_flags[@]}"; then

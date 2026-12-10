@@ -1,7 +1,7 @@
 use super::{
-    evidence::ActionabilityEvidence, gates, receives_events::receives_events_check,
-    report::ActionabilityReport, requirements::ActionabilityRequirements,
-    stability::StabilityExpectation, suggestion,
+    evidence::ActionabilityEvidence, foreground::pointer_only_refusal, gates,
+    receives_events::receives_events_check, report::ActionabilityReport,
+    requirements::ActionabilityRequirements, stability::StabilityExpectation, suggestion,
 };
 use crate::{
     AdapterError, ErrorCode,
@@ -201,8 +201,8 @@ fn build_report_with_focus(
                 visibility.status,
                 super::status::ActionabilityStatus::Unknown
             )
-            && let Some((handle, adapter)) = hit_test
-            && let Some(refusal) = adapter.pointer_position_refusal(handle, deadline)
+            && let Some(target) = hit_test
+            && let Some(refusal) = pointer_only_refusal(request, target, deadline)
         {
             return Err(refusal);
         }

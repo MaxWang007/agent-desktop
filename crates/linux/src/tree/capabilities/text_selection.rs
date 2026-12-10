@@ -44,6 +44,14 @@ fn ordered(range: Range<usize>) -> Range<usize> {
 pub(crate) fn selection_utf16<S: TextSource>(
     source: &mut S,
 ) -> Result<Option<Range<usize>>, AdapterError> {
+    Ok(snapshot(source)?.map(|(_, range)| range))
+}
+
+/// One read of the field: its value and the selection (or bare caret) as a
+/// UTF-16 range, both taken from the same text so offsets cannot drift.
+pub(crate) fn snapshot<S: TextSource>(
+    source: &mut S,
+) -> Result<Option<(String, Range<usize>)>, AdapterError> {
     let Some((caret, selections)) = caret_and_selection(source)? else {
         return Ok(None);
     };
@@ -59,7 +67,26 @@ pub(crate) fn selection_utf16<S: TextSource>(
     };
     let start = code_point_to_utf16(&text, range.start);
     let end = code_point_to_utf16(&text, range.end);
-    Ok(start.zip(end).map(|(start, end)| start..end))
+    Ok(start.zip(end).map(|(start, end)| (text, start..end)))
+}
+
+/// The code-point offset of a UTF-16 offset in `text`, or `None` past or
+/// inside a surrogate pair.
+pub(crate) fn utf16_to_code_points(text: &str, units: usize) -> Option<usize> {
+    if units == 0 {
+        return Some(0);
+    }
+    let mut seen = 0;
+    for (index, character) in text.chars().enumerate() {
+        seen += character.len_utf16();
+        if seen == units {
+            return Some(index + 1);
+        }
+        if seen > units {
+            return None;
+        }
+    }
+    None
 }
 
 fn caret_and_selection<S: TextSource>(

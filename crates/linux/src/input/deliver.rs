@@ -14,6 +14,7 @@ use super::keyboard::keysym_step::KeysymStep;
 use super::mouse::drag_plan::plan_drag;
 use super::mouse::pointer_report::with_event_count;
 use super::plan::Plan;
+use super::wayland::edge_stream::WaylandStream;
 use super::wayland::sink::SinkKind;
 use super::wayland::{edge_send, pointer_virtual};
 use super::x11::receiver_read::window_focus_refusal;
@@ -209,6 +210,31 @@ pub(crate) fn send_keysyms(
         Decision::PortalEis => {
             edge_send::send_chunks_via(SinkKind::PortalEis, chunks, gate, deadline)
         }
+        Decision::Refused(error) => Err(error),
+    }
+}
+
+/// Opens a persistent Wayland keyboard stream for echo-paced typing over the
+/// compositor route chosen for this session.
+pub(crate) fn open_keysym_stream(
+    caps: &SessionCapabilities,
+    upfront: &[KeysymStep],
+    gate: Gate<'_>,
+    deadline: Deadline,
+) -> Result<WaylandStream, AdapterError> {
+    let request = Request {
+        gesture: Gesture::Keys,
+        scope: Scope::Seat,
+    };
+    match decided(caps, &request, deadline)? {
+        Decision::X11 { .. } => Err(AdapterError::not_supported("x11_keysym_input")),
+        Decision::MutterRemoteDesktop => {
+            WaylandStream::open(SinkKind::RemoteDesktop, upfront, gate, deadline)
+        }
+        Decision::VirtualDevices => {
+            WaylandStream::open(SinkKind::VirtualDevices, upfront, gate, deadline)
+        }
+        Decision::PortalEis => WaylandStream::open(SinkKind::PortalEis, upfront, gate, deadline),
         Decision::Refused(error) => Err(error),
     }
 }

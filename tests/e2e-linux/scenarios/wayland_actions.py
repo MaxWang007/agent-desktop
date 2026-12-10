@@ -115,7 +115,7 @@ def list_windows_no_position(ctx: LegContext) -> None:
 
 @implementation("wayland_actions.unhealthy_shell_named_reason")
 def unhealthy_shell_named_reason(ctx: LegContext) -> None:
-    script = REPO_ROOT / "scripts" / "private-wayland-shell.sh"
+    script = REPO_ROOT / "tests/e2e-linux/session/private-wayland-shell.sh"
     with tempfile.TemporaryDirectory(prefix="unhealthy-", dir=ctx.tier.runtime_dir) as directory:
         root = Path(directory)
         starts, clients = root / "starts", root / "clients"

@@ -12,6 +12,7 @@ pub(crate) mod scroll;
 pub(crate) mod select;
 pub(crate) mod toggle_pointer;
 pub(crate) mod toggle_state;
+pub(crate) mod typing;
 pub(crate) mod window_click;
 pub(crate) mod write;
 

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use agent_desktop_core::{
-    AdapterError, Deadline, ErrorCode, ObservationRequest, ObservationRoot, ObservationSource,
-    ObservedTree, SnapshotSurface, WindowInfo,
+    AdapterError, Deadline, ObservationRequest, ObservationRoot, ObservationSource, ObservedTree,
+    SnapshotSurface, WindowInfo,
 };
 
 use crate::system::SharedBus;
@@ -94,12 +94,10 @@ pub(crate) fn is_cut_short_beyond_pruning(node: &WalkedNode<ObservedRead>) -> bo
 }
 
 fn menu_absent() -> AdapterError {
-    AdapterError::new(
-        ErrorCode::ElementNotFound,
+    AdapterError::surface_absent(
+        SnapshotSurface::Menu,
         "The window does not present an open menu",
     )
-    .with_suggestion("Open the menu first, then snapshot the menu surface")
-    .with_details(serde_json::json!({ "kind": "surface_absent" }))
 }
 
 fn outermost(popups: Vec<MenuPopup>) -> Result<MenuPopup, AdapterError> {

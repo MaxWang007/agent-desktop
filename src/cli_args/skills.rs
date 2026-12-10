@@ -32,7 +32,7 @@ pub(crate) enum SkillsAction {
 
 #[derive(Args, Debug)]
 pub(crate) struct SkillsGetArgs {
-    #[arg(help = "Skill name or alias: desktop, platform, macos, windows, linux, ffi, jev")]
+    #[arg(help = "Skill name or alias: desktop, platform, macos, windows, linux, ffi")]
     pub name: String,
     #[arg(
         help = "Reference filename (e.g. ownership or references/ownership.md for ffi). Omit for the main guide."

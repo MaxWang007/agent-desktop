@@ -18,7 +18,7 @@ impl Launched {
     pub(crate) fn new() -> Self {
         assert!(
             std::env::var_os("AGENT_DESKTOP_PRIVATE_SESSION").is_some(),
-            "live launches must run inside scripts/private-session.sh"
+            "live launches must run inside tests/e2e-linux/session/private-session.sh"
         );
         Self::bare()
     }

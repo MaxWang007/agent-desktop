@@ -70,6 +70,16 @@ fn the_activated_toplevel_must_be_the_one_titled_like_the_active_frame() {
     );
     let two = [reporting("A", true), reporting("A", true)];
     assert!(!activated_agrees("A", &two), "two toplevels are activated");
+    let conflicting = [reporting("A", true), reporting("B", true)];
+    assert!(
+        !activated_agrees("A", &conflicting),
+        "several differently-titled toplevels are activated"
+    );
+    let same_title = [reporting("A", true), reporting("A", false)];
+    assert!(
+        !activated_agrees("A", &same_title),
+        "a same-title toplevel makes the join ambiguous"
+    );
     let none = [reporting("A", false)];
     assert!(!activated_agrees("A", &none), "no toplevel is activated");
     let closed = [
@@ -86,7 +96,7 @@ fn the_activated_toplevel_must_be_the_one_titled_like_the_active_frame() {
 }
 
 #[test]
-fn a_compositor_that_gives_no_activation_state_has_nothing_to_disagree_with() {
-    assert!(activated_agrees("A", &[handle("B", "org.b")]));
-    assert!(activated_agrees("A", &[]));
+fn a_compositor_that_gives_no_activation_state_cannot_prove_the_active_toplevel() {
+    assert!(!activated_agrees("A", &[handle("B", "org.b")]));
+    assert!(!activated_agrees("A", &[]));
 }

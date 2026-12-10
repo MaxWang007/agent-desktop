@@ -60,7 +60,7 @@ fn open(mode: &str) -> (Bench, std::path::PathBuf) {
 }
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn a_scrolled_then_withdrawn_target_preserves_delivery_and_a_stable_target_arrives() {
     for mode in ["stable", "withdraw"] {
         let (bench, state) = open(mode);
@@ -102,7 +102,7 @@ impl Drop for Paused {
 }
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn scroll_to_timeout_after_dispatch_is_uncertain_and_a_false_reply_is_absent() {
     use agent_desktop_core::{Deadline, ErrorCode};
     let (bench, state) = open("stable");

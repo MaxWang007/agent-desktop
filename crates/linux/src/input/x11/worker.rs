@@ -1,5 +1,5 @@
 use super::xtest_sink::XtestSink;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use crate::input::deliver::Delivery;
 use crate::input::deliver_phase::{Lifecycle, Phase};
 use crate::input::held_journal::HeldJournal;
 use crate::input::held_sweep::reported;
+use crate::input::keyboard::text_plan::REMAP_RESTORE_HOLD;
 use crate::input::plan::Plan;
 use crate::input::release_guard::ReleaseGuard;
 use crate::input::release_state::ReleaseState;
@@ -29,6 +30,27 @@ pub(crate) enum Report {
 
 pub(crate) struct Link {
     pub(crate) reports: Sender<Report>,
+    pub(crate) proceed: Receiver<bool>,
+    pub(crate) journal_root: Option<std::path::PathBuf>,
+}
+
+/// One command from the caller of a persistent X11 typing stream.
+pub(crate) enum StreamRequest {
+    Open,
+    Plan(Plan),
+    Finish { drain: bool },
+}
+
+/// One report back to the caller of a persistent X11 typing stream.
+pub(crate) enum StreamReply {
+    Gate,
+    Sent(Result<u32, AdapterError>),
+    Done(Result<Delivery, AdapterError>),
+}
+
+pub(crate) struct StreamLink {
+    pub(crate) requests: Receiver<StreamRequest>,
+    pub(crate) replies: Sender<StreamReply>,
     pub(crate) proceed: Receiver<bool>,
     pub(crate) journal_root: Option<std::path::PathBuf>,
 }
@@ -50,6 +72,122 @@ pub(crate) fn work(
 ) {
     let outcome = reported(execute(&mut sink, &plans, link, deadline, progress));
     let _ = link.reports.send(Report::Done(outcome));
+}
+
+pub(crate) fn work_streaming(
+    mut sink: XtestSink,
+    link: StreamLink,
+    deadline: Deadline,
+    progress: &Progress,
+) {
+    let outcome = reported(execute_streaming(&mut sink, &link, deadline, progress));
+    let _ = link.replies.send(StreamReply::Done(outcome));
+}
+
+fn execute_streaming(
+    sink: &mut XtestSink,
+    link: &StreamLink,
+    deadline: Deadline,
+    progress: &Progress,
+) -> Result<Delivery, AdapterError> {
+    let mut life = Lifecycle::at(Phase::Planned);
+    let journal = HeldJournal::open(link.journal_root.as_deref(), sink.scope()?)?;
+    let swept = journal.release_stale(sink)?;
+    journal.arm()?;
+    life.step(Phase::Prepared)?;
+    let mut guard = ReleaseGuard::new(sink);
+    guard.journal_to(Some(journal));
+    loop {
+        let request = match recv_request(link, deadline, progress, guard.delivered()) {
+            Ok(request) => request,
+            Err(error) => return Err(guard.abort(error, ABORT_SUGGESTION)),
+        };
+        match request {
+            StreamRequest::Open => {
+                if link.replies.send(StreamReply::Sent(Ok(0))).is_err() {
+                    return Err(guard.abort(
+                        AdapterError::internal("The typing stream listener left"),
+                        ABORT_SUGGESTION,
+                    ));
+                }
+            }
+            StreamRequest::Plan(plan) => {
+                if let Err(error) = preflight(guard.sink(), std::slice::from_ref(&plan)) {
+                    return Err(guard.abort(error, ABORT_SUGGESTION));
+                }
+                if !stream_gate_passed(link, deadline, progress) {
+                    return Err(guard.abort(
+                        AdapterError::internal("The input call was stopped between steps"),
+                        ABORT_SUGGESTION,
+                    ));
+                }
+                if life.phase() == Phase::Prepared {
+                    life.step(Phase::InFlight)?;
+                }
+                guard.set_origin(plan.release_origin);
+                let outcome = hold_receiver(&mut guard, plan.receiver, |guard| {
+                    run_plan(guard, &plan, deadline, progress)
+                });
+                if let Err(error) = outcome {
+                    life.step(Phase::UnknownOrPartial)?;
+                    life.step(Phase::Releasing)?;
+                    life.step(Phase::Finished)?;
+                    return Err(guard.abort(error, ABORT_SUGGESTION));
+                }
+                if link
+                    .replies
+                    .send(StreamReply::Sent(Ok(guard.delivered())))
+                    .is_err()
+                {
+                    return Err(guard.abort(
+                        AdapterError::internal("The typing stream listener left"),
+                        ABORT_SUGGESTION,
+                    ));
+                }
+            }
+            StreamRequest::Finish { drain } => {
+                if drain && guard.has_remaps() {
+                    let _ = guard.sink().round_trip();
+                    let _ = pause(REMAP_RESTORE_HOLD, deadline, progress, guard.delivered());
+                }
+                return finish_guard(&mut guard, &mut life, swept, deadline);
+            }
+        }
+    }
+}
+
+fn recv_request(
+    link: &StreamLink,
+    deadline: Deadline,
+    progress: &Progress,
+    delivered: u32,
+) -> Result<StreamRequest, AdapterError> {
+    loop {
+        check_alive(deadline, progress, delivered)?;
+        match link.requests.recv_timeout(PAUSE_SLICE) {
+            Ok(request) => return Ok(request),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(AdapterError::internal(
+                    "The typing stream ended before it was finished",
+                ));
+            }
+        }
+    }
+}
+
+fn stream_gate_passed(link: &StreamLink, deadline: Deadline, progress: &Progress) -> bool {
+    if link.replies.send(StreamReply::Gate).is_err() {
+        return false;
+    }
+    while !progress.is_cancelled() && !deadline.is_expired() {
+        match link.proceed.recv_timeout(PAUSE_SLICE) {
+            Ok(proceed) => return proceed,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+    false
 }
 
 fn execute(
@@ -86,6 +224,15 @@ fn execute(
             return Err(guard.abort(error, ABORT_SUGGESTION));
         }
     }
+    finish_guard(&mut guard, &mut life, swept, deadline)
+}
+
+fn finish_guard(
+    guard: &mut ReleaseGuard<'_>,
+    life: &mut Lifecycle,
+    swept: bool,
+    deadline: Deadline,
+) -> Result<Delivery, AdapterError> {
     if life.phase() == Phase::InFlight {
         life.step(Phase::Unverified)?;
         life.step(Phase::Releasing)?;
@@ -100,7 +247,7 @@ fn execute(
     })?;
     life.step(Phase::Finished)?;
     Ok(Delivery {
-        delivered_events: guard.delivered(),
+        delivered_events: delivered,
         emergency_release_posted: swept,
     })
 }

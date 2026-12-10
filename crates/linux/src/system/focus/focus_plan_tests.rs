@@ -372,23 +372,25 @@ fn frames(of: &[(&str, &str)]) -> Vec<(String, String)> {
 fn a_wayland_window_is_satisfied_only_when_it_is_the_one_active_frame_of_the_session() {
     let own = (":1.7", "/frame");
     let alone = frames(&[(":1.7", "/frame")]);
-    assert!(already_active(&frame_active(Some(true)), Some(&alone), own).is_ok());
-    let refused = |frame: Option<bool>, active: Option<&[(String, String)]>| {
-        let error = already_active(&frame_active(frame), active, own).unwrap_err();
+    assert!(already_active(&frame_active(Some(true)), Some(&alone), own, true).is_ok());
+    let refused = |frame: Option<bool>, active: Option<&[(String, String)]>, compositor| {
+        let error = already_active(&frame_active(frame), active, own, compositor).unwrap_err();
         assert_eq!(error.disposition, DeliverySemantics::not_delivered());
         assert_eq!(
             error.details.as_ref().unwrap()["cause"],
             "wayland_session",
-            "{frame:?} {active:?}"
+            "{frame:?} {active:?} {compositor:?}"
         );
     };
-    refused(Some(false), Some(&alone));
-    refused(None, Some(&alone));
+    refused(Some(false), Some(&alone), true);
+    refused(None, Some(&alone), true);
     refused(
         Some(true),
         Some(&frames(&[(":1.7", "/frame"), (":1.9", "/other")])),
+        true,
     );
-    refused(Some(true), Some(&frames(&[(":1.9", "/other")])));
-    refused(Some(true), Some(&[]));
-    refused(Some(true), None);
+    refused(Some(true), Some(&frames(&[(":1.9", "/other")])), true);
+    refused(Some(true), Some(&[]), true);
+    refused(Some(true), None, true);
+    refused(Some(true), Some(&alone), false);
 }

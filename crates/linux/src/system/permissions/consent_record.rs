@@ -2,10 +2,10 @@
 //! pending record while its portal request waits for a person, and the result
 //! of the last request that ended without a stored grant.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_desktop_core::PermissionState;
+use agent_desktop_core::{Deadline, PermissionState};
 
 use crate::system::display::session_services::{Facts, ServiceFact};
 use crate::system::process::{identity::Identity, liveness, process_facts};
@@ -82,8 +82,67 @@ pub(crate) fn pending_alive(dir: &Path, now: u64) -> bool {
         && matches!(liveness::identity(pid, instance), Identity::Same)
 }
 
-pub(crate) fn clear_pending(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join(PENDING));
+/// Clears the pending record only when it belongs to `pid`, so one request
+/// never clears another process's pending bound.
+pub(crate) fn clear_pending(dir: &Path, pid: u32) {
+    let path = dir.join(PENDING);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let owner = text
+        .split_whitespace()
+        .next()
+        .and_then(|field| field.parse::<u32>().ok());
+    if owner == Some(pid) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// A pending record for a portal request this process waits on, cleared when
+/// the request ends so input is allowed again. A record already there is
+/// restored, so one request never clears another request's pending bound.
+pub(crate) struct PendingConsent {
+    dir: PathBuf,
+    previous: Option<String>,
+    written: String,
+}
+
+impl PendingConsent {
+    /// Records this process as waiting until `deadline`, when the session has
+    /// a token directory.
+    pub(crate) fn start(deadline: Deadline) -> Option<Self> {
+        Self::start_in(
+            crate::system::permissions::grant_token::token_dir()?,
+            deadline,
+        )
+    }
+
+    pub(super) fn start_in(dir: PathBuf, deadline: Deadline) -> Option<Self> {
+        let previous = std::fs::read_to_string(dir.join(PENDING)).ok();
+        let until = now_ms().saturating_add(deadline.remaining_ms());
+        write_pending(&dir, std::process::id(), until).ok()?;
+        let written = std::fs::read_to_string(dir.join(PENDING)).ok()?;
+        Some(Self {
+            dir,
+            previous,
+            written,
+        })
+    }
+}
+
+impl Drop for PendingConsent {
+    fn drop(&mut self) {
+        let current = std::fs::read_to_string(self.dir.join(PENDING)).ok();
+        if current.as_deref() != Some(self.written.as_str()) {
+            return;
+        }
+        match &self.previous {
+            Some(previous) => {
+                let _ = std::fs::write(self.dir.join(PENDING), previous);
+            }
+            None => clear_pending(&self.dir, std::process::id()),
+        }
+    }
 }
 
 pub(crate) fn write_result(dir: &Path, result: ConsentResult) -> std::io::Result<()> {

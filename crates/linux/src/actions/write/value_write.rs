@@ -122,7 +122,7 @@ fn cell_takes_a_number() -> AdapterError {
     .with_disposition(DeliverySemantics::not_delivered())
 }
 
-fn ensure_writable(view: &NodeView) -> Result<(), AdapterError> {
+pub(crate) fn ensure_writable(view: &NodeView) -> Result<(), AdapterError> {
     if writable(view.state(READ_ONLY), view.state(EDITABLE)) {
         Ok(())
     } else {
@@ -130,7 +130,7 @@ fn ensure_writable(view: &NodeView) -> Result<(), AdapterError> {
     }
 }
 
-fn ensure_toolkit_applies_writes(
+pub(crate) fn ensure_toolkit_applies_writes(
     target: &Target<'_>,
     policy: InteractionPolicy,
     action: &str,
@@ -141,7 +141,7 @@ fn ensure_toolkit_applies_writes(
     Ok(())
 }
 
-fn secure_view(view: &NodeView) -> bool {
+pub(crate) fn secure_view(view: &NodeView) -> bool {
     is_secure(view.role(), view.tokens(), view.secure())
 }
 

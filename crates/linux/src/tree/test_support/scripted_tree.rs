@@ -25,6 +25,7 @@ pub(crate) struct ScriptedNode {
     pub(crate) children: Vec<ScriptedNode>,
     pub(crate) actions: Vec<String>,
     pub(crate) grab: Grab,
+    pub(crate) states_fail: bool,
 }
 
 /// What `Component.GrabFocus` does on a node: answer true and take the
@@ -50,6 +51,7 @@ impl ScriptedNode {
             children: Vec::new(),
             actions: Vec::new(),
             grab: Grab::Ignored,
+            states_fail: false,
         }
     }
 
@@ -73,6 +75,7 @@ struct Accessible {
     states: States,
     children: Vec<(String, OwnedObjectPath)>,
     interfaces: Vec<String>,
+    states_fail: bool,
 }
 
 #[zbus::interface(name = "org.a11y.atspi.Accessible")]
@@ -105,8 +108,11 @@ impl Accessible {
         "scripted".to_owned()
     }
 
-    fn get_state(&self) -> Vec<u32> {
-        self.states.lock().expect("states").clone()
+    fn get_state(&self) -> zbus::fdo::Result<Vec<u32>> {
+        if self.states_fail {
+            return Err(zbus::fdo::Error::Failed("state read failed".into()));
+        }
+        Ok(self.states.lock().expect("states").clone())
     }
 
     fn get_interfaces(&self) -> Vec<String> {
@@ -244,6 +250,7 @@ fn flatten(
                 .map(|child| (bus.to_owned(), object_path(child)))
                 .collect(),
             interfaces,
+            states_fail: node.states_fail,
         },
         component.then(|| Geometry {
             extents: node.extents,
@@ -286,6 +293,7 @@ pub(crate) fn serve_app(address: &str, app: &ScriptedApp) -> (Connection, Vec<(S
         children: app.frames.clone(),
         actions: Vec::new(),
         grab: Grab::Ignored,
+        states_fail: false,
     };
     let mut served = Vec::new();
     flatten(
@@ -328,6 +336,7 @@ pub(crate) fn serve_registry(address: &str, apps: &[(String, String)]) -> Connec
             .map(|(bus, path)| (bus.clone(), object_path(path)))
             .collect(),
         interfaces: vec![ACCESSIBLE.to_owned()],
+        states_fail: false,
     };
     zbus::block_on(async {
         Builder::address(address)

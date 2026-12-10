@@ -7,7 +7,8 @@ use x11rb::protocol::xproto::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, EventMask, GrabMode, InputFocus, PropMode};
 use x11rb::wrapper::ConnectionExt;
 
-use super::tests::{own_backend_name, refused};
+use super::tests::{dialog, idle_backend, own_backend_name, refused};
+use super::wiring_tests::{own_active_portal_request, own_idle_backend_and_store};
 use super::{refuse_consent_surface_at, refuse_focused_consent_surface};
 use crate::system::display::session_capabilities::{DesktopTransport, SessionCapabilities};
 use crate::system::x11::seam::Seam;
@@ -141,8 +142,13 @@ fn a_drag_that_ends_on_a_consent_dialog_is_refused() {
     );
 }
 
-fn focused_ordinary_window(seam: &AtspiSeam) -> ((zbus::Connection, Seam), Vec<(String, String)>) {
-    let (owner, _) = own_backend_name(seam);
+type Owner = fn(&AtspiSeam) -> (zbus::Connection, Vec<(String, String)>);
+
+fn focused_window_beside(
+    seam: &AtspiSeam,
+    own: Owner,
+) -> ((zbus::Connection, Seam), Vec<(String, String)>) {
+    let (owner, _) = own(seam);
     let display = Seam::start();
     display.declare_manager();
     let window = display.window(1);
@@ -171,60 +177,142 @@ fn focused_ordinary_window(seam: &AtspiSeam) -> ((zbus::Connection, Seam), Vec<(
     ((owner, display), vec![variable])
 }
 
+fn focused_window_beside_an_idle_backend(
+    seam: &AtspiSeam,
+) -> ((zbus::Connection, Seam), Vec<(String, String)>) {
+    focused_window_beside(seam, own_idle_backend_and_store)
+}
+
+fn focused_window_during_a_portal_request(
+    seam: &AtspiSeam,
+) -> ((zbus::Connection, Seam), Vec<(String, String)>) {
+    focused_window_beside(seam, own_active_portal_request)
+}
+
+/// A second client that holds the keyboard and the pointer, as an open popup
+/// menu does; X11 does not say which client holds a grab.
+fn hold_grabs(scene: &Scene) -> x11rb::rust_connection::RustConnection {
+    let (grab, screen) =
+        crate::system::x11::connect(&scene.variable("DISPLAY")).expect("a second connection");
+    let root = grab.setup().roots[screen].root;
+    grab.grab_keyboard(
+        false,
+        root,
+        x11rb::CURRENT_TIME,
+        GrabMode::ASYNC,
+        GrabMode::ASYNC,
+    )
+    .expect("grab sent")
+    .reply()
+    .expect("grab answered");
+    grab.grab_pointer(
+        false,
+        root,
+        EventMask::NO_EVENT,
+        GrabMode::ASYNC,
+        GrabMode::ASYNC,
+        x11rb::NONE,
+        x11rb::NONE,
+        x11rb::CURRENT_TIME,
+    )
+    .expect("grab sent")
+    .reply()
+    .expect("grab answered");
+    grab.flush().expect("flushed");
+    grab
+}
+
 #[test]
-fn a_held_keyboard_or_pointer_grab_leaves_focused_input_unprovable() {
+fn a_held_grab_with_only_an_idle_portal_backend_allows_input() {
     drive(
-        &format!("{TEST}a_held_keyboard_or_pointer_grab_leaves_focused_input_unprovable"),
+        &format!("{TEST}a_held_grab_with_only_an_idle_portal_backend_allows_input"),
         &[],
-        focused_ordinary_window,
+        focused_window_beside_an_idle_backend,
+        |scene: &Scene| {
+            let caps = x11(scene);
+            let _grab = hold_grabs(scene);
+            refuse_focused_consent_surface(&caps, scene.deadline())
+                .expect("a grab with no pending portal request is no consent dialog");
+            refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
+                .expect("a pointer under a grab with no pending request is allowed");
+        },
+    );
+}
+
+#[test]
+fn a_held_grab_while_a_backend_off_the_accessibility_bus_has_a_request_refuses_input() {
+    drive(
+        &format!(
+            "{TEST}a_held_grab_while_a_backend_off_the_accessibility_bus_has_a_request_refuses_input"
+        ),
+        &[],
+        focused_window_during_a_portal_request,
         |scene: &Scene| {
             let caps = x11(scene);
             refuse_focused_consent_surface(&caps, scene.deadline())
-                .expect("an ordinary focused window that owns no backend allows keys");
+                .expect("a proven focused window that owns no backend allows keys");
             refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
-                .expect("an ordinary window under the point allows pointers");
-            let (grab, screen) = crate::system::x11::connect(&scene.variable("DISPLAY"))
-                .expect("a second connection");
-            let root = grab.setup().roots[screen].root;
-            grab.grab_keyboard(
-                false,
-                root,
-                x11rb::CURRENT_TIME,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-            )
-            .expect("grab sent")
-            .reply()
-            .expect("grab answered");
-            grab.grab_pointer(
-                false,
-                root,
-                EventMask::NO_EVENT,
-                GrabMode::ASYNC,
-                GrabMode::ASYNC,
-                x11rb::NONE,
-                x11rb::NONE,
-                x11rb::CURRENT_TIME,
-            )
-            .expect("grab sent")
-            .reply()
-            .expect("grab answered");
-            grab.flush().expect("flushed");
+                .expect("a proven window under the point allows pointers");
+            let grab = hold_grabs(scene);
             refused(
                 refuse_focused_consent_surface(&caps, scene.deadline())
-                    .expect_err("a held keyboard grab makes the focus unprovable"),
+                    .expect_err("a held keyboard grab during a request may be the dialog's"),
             );
             refused(
                 refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
-                    .expect_err("a held pointer grab makes the target unprovable"),
+                    .expect_err("a held pointer grab during a request may be the dialog's"),
             );
             let _ = grab.ungrab_keyboard(x11rb::CURRENT_TIME);
             let _ = grab.ungrab_pointer(x11rb::CURRENT_TIME);
             grab.flush().expect("flushed");
             refuse_focused_consent_surface(&caps, scene.deadline())
                 .expect("released grabs allow keys again");
-            refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
-                .expect("released grabs allow pointers again");
         },
     );
+}
+
+#[test]
+fn a_held_grab_while_a_registered_backend_holds_a_request_without_a_window_allows_input() {
+    drive(
+        &format!(
+            "{TEST}a_held_grab_while_a_registered_backend_holds_a_request_without_a_window_allows_input"
+        ),
+        &[idle_backend()],
+        focused_window_during_a_portal_request,
+        |scene: &Scene| {
+            let caps = x11(scene);
+            let _grab = hold_grabs(scene);
+            refuse_focused_consent_surface(&caps, scene.deadline())
+                .expect("an inhibit-like request with no backend window is no consent dialog");
+            refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
+                .expect("a pointer under a grab is allowed while no backend window shows");
+        },
+    );
+}
+
+#[test]
+fn a_held_grab_while_a_backend_shows_a_frame_refuses_input() {
+    drive(
+        &format!("{TEST}a_held_grab_while_a_backend_shows_a_frame_refuses_input"),
+        &[dialog()],
+        focused_ordinary_window_beside_a_backend,
+        |scene: &Scene| {
+            let caps = x11(scene);
+            let _grab = hold_grabs(scene);
+            refused(
+                refuse_focused_consent_surface(&caps, scene.deadline())
+                    .expect_err("a showing backend frame may hold the grab"),
+            );
+            refused(
+                refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
+                    .expect_err("a showing backend frame may hold the pointer"),
+            );
+        },
+    );
+}
+
+fn focused_ordinary_window_beside_a_backend(
+    seam: &AtspiSeam,
+) -> ((zbus::Connection, Seam), Vec<(String, String)>) {
+    focused_window_beside(seam, own_backend_name)
 }

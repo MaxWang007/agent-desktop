@@ -49,12 +49,11 @@ failed.
 Headed cases move the real cursor. Run them on a machine where that is safe.
 The fixture process is force-closed by the cleanup trap even when a test fails.
 After the scenarios, `run.sh` closes the fixture and runs
-`scripts/cursor-multi-agent-probe.py` in headless and headed modes.
+`tests/e2e/cursor-multi-agent-probe.py` in headless and headed modes.
 
-For a dedicated self-hosted runner, `scripts/run-native-e2e-ci.sh` sets the
-exclusivity acknowledgement and calls `run.sh`; it refuses to run unless
-`AGENT_DESKTOP_NATIVE_E2E_RUNNER=1` is set. The `native-e2e.yml` workflow is
-`workflow_dispatch` only.
+For a dedicated self-hosted runner, `.github/workflows/native-e2e.yml` sets
+`AGENT_DESKTOP_NATIVE_E2E_RUNNER=1` and `AGENT_DESKTOP_E2E_EXCLUSIVE=1` before
+running `run.sh`. The workflow is `workflow_dispatch` only.
 
 ## Native menu regression
 
@@ -107,7 +106,7 @@ helper that returns a bare `@eN`.
 | `test_*.py` | Desktop-free unit tests for the harness itself |
 
 Keep every shell file under 400 lines (the repository's file-size convention;
-`scripts/check-rust-file-size.sh` enforces the cap for `.rs` files only) and
+`scripts/check_rust_source.py` enforces the cap for `.rs` files only) and
 Bash 3 compatible (macOS ships Bash 3); `scripts/check-bash3-compat.sh` gates
 the top-level `tests/e2e/*.sh` files.
 

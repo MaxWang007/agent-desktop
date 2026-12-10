@@ -135,6 +135,22 @@ When a ref action returns `delivery_uncertain` with a post-action wait selector,
   </tbody>
 </table>
 
+### Typing details
+
+`type` echo-paces by default: it sends the text in chunks, reads the field back after each chunk, and reports `details.typing`.
+
+<table>
+  <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>chunks</code></td><td>Initial chunks sent (excluding tail retries).</td></tr>
+    <tr><td><code>confirmed_units</code></td><td>How much of the text the field confirmed, in UTF-16 code units.</td></tr>
+    <tr><td><code>echo</code></td><td><code>confirmed</code>, <code>contradicted</code>, <code>dropped</code>, or <code>unavailable</code>.</td></tr>
+    <tr><td><code>p50_echo_ms</code></td><td>The median echo latency in milliseconds across initial-send confirmations; omitted when no chunk confirmed on its initial send.</td></tr>
+  </tbody>
+</table>
+
+`confirmed` means the field echoed the text as sent. `contradicted` means it holds different text, as autocorrect, autocomplete, or an input-method rewrite produces; the command does not retype, and the result stays `delivered_unverified`. When a chunk leaves an observed prefix with a collapsed caret at its end, the command retypes the unmatched tail once. `dropped` means text was still missing after that retype: the command fails with `TEXT_DROPPED` (`delivered_unverified`), and its `details` carry `typing`, `confirmed_units` (the confirmed UTF-16 length) and `requested_units`; read the field first (late queued input can still land) and retype only what is still missing instead of repeating from the start. `unavailable` means echo readback was not used or the field could not be read back, as for a password, canvas, terminal, or one-shot semantic write; unreadable fields stay `delivered_unverified`, while one-shot semantic writes still run standard postcondition readback and can return `delivered_verified`. `--interval-ms` skips echo pacing and omits `details.typing`.
+
 ## OperationReport
 
 Thirteen commands return the adapter's own report as `data`: `mouse-click`, `mouse-move`, `mouse-wheel`, `hover`, `drag`, `clipboard-set`, `clipboard-clear`, `close-app`, `move-window`, `resize-window`, `minimize`, `maximize`, and `restore`. The report is the action result fields (`action`, `disposition`, and `steps`, `post_state`, `surfaces`, or `details` when present) plus a `target`. The command then adds the echoed request fields, such as `from` and `to` for `drag`, without overwriting any field the report already has.

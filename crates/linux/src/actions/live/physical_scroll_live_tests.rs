@@ -100,7 +100,7 @@ Gtk.main()
 "#;
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn ref_wheel_refuses_a_covering_window_and_reaches_the_uncovered_target() {
     for mode in ["covered", "late"] {
         for direction in [

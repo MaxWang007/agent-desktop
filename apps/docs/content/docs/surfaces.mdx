@@ -125,7 +125,12 @@ A surface that is not open returns an error. On Linux, a closed menu returns `EL
 {
   "code": "ELEMENT_NOT_FOUND",
   "message": "The window does not present an open menu",
-  "suggestion": "Open the menu first, then snapshot the menu surface"
+  "suggestion": "Open the menu, then take a fresh snapshot with --surface menu",
+  "details": {
+    "kind": "surface_absent",
+    "complete": true,
+    "surface": "menu"
+  }
 }
 ```
 

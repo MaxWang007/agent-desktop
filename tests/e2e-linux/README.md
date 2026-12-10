@@ -37,7 +37,7 @@ The runner inherits the caller's tool paths and libraries: supply tools through 
 - `--tier x11-openbox`: private Xvfb and openbox.
 - `--tier x11-mutter`: private Xvfb and the private mutter shell wrapper.
 - `--tier wayland`: private bus and a health-gated headless GNOME Wayland shell.
-- `--tier wayland-wlr`: private bus and a health-gated headless wlroots compositor with one 1280x800 output. The gate needs three control-socket output reads and the `wl_output` and `zxdg_output_manager_v1` globals. The shell holds one virtual keyboard for the whole tier (`scripts/private-wlroots-keyboard.py`), because a session with no keyboard gives no window focus and no frame is ever active. The `wlroots` oracle reads outputs and the focused window through the compositor's control socket.
+- `--tier wayland-wlr`: private bus and a health-gated headless wlroots compositor with one 1280x800 output. The gate needs three control-socket output reads and the `wl_output` and `zxdg_output_manager_v1` globals. The shell holds one virtual keyboard for the whole tier (`tests/e2e-linux/session/private-wlroots-keyboard.py`), because a session with no keyboard gives no window focus and no frame is ever active. The `wlroots` oracle reads outputs and the focused window through the compositor's control socket.
 
 Each tier runs the headless and headed modes registered for that leg. A headed mode on a headless compositor sends synthetic input inside that private session, not to the user's desktop.
 

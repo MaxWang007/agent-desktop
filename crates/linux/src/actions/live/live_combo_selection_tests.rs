@@ -35,7 +35,7 @@ app.exec()
 "#;
 
 #[test]
-#[ignore = "drives Qt in scripts/private-session.sh --wm"]
+#[ignore = "drives Qt in tests/e2e-linux/session/private-session.sh --wm"]
 fn combo_popup_highlight_is_not_a_committed_value_but_plain_rows_remain_selectable() {
     let mut launched = Launched::new();
     let tag = nonce("combo-selection");

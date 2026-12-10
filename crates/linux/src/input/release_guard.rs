@@ -66,6 +66,10 @@ impl<'a> ReleaseGuard<'a> {
         &self.touched
     }
 
+    pub(crate) fn has_remaps(&self) -> bool {
+        !self.remaps.is_empty()
+    }
+
     pub(crate) fn sink(&mut self) -> &mut XtestSink {
         self.sink
     }

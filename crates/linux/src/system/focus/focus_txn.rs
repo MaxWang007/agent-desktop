@@ -73,9 +73,23 @@ impl FocusTxn<'_> {
     }
 
     fn app_frames(&self, wanted: impl Fn(&str, &[u32]) -> bool, most: usize) -> Vec<AtspiElement> {
-        let Ok(shared) = self.bus.get(self.deadline) else {
-            return Vec::new();
-        };
+        self.frames_where(Some(self.frame.bus_name()), wanted, most, false)
+            .unwrap_or_default()
+    }
+
+    /// The frames of the application on `scope`, or of every application when
+    /// it is `None`, whose states pass `wanted`, at most `most`. `None` when the
+    /// registry cannot be read, or when `complete` is set and any frame cannot
+    /// be read; a frame that cannot be read is skipped when `complete` is not
+    /// set.
+    fn frames_where(
+        &self,
+        scope: Option<&str>,
+        wanted: impl Fn(&str, &[u32]) -> bool,
+        most: usize,
+        complete: bool,
+    ) -> Option<Vec<AtspiElement>> {
+        let shared = self.bus.get(self.deadline).ok()?;
         within(self.deadline, async {
             let mut found = Vec::new();
             let roots = AtspiElement::new(
@@ -85,36 +99,66 @@ impl FocusTxn<'_> {
             );
             let apps = list_children(shared.inner(), &roots).await?;
             for (bus_name, path) in apps {
-                if bus_name != self.frame.bus_name() {
+                if scope.is_some_and(|scope| bus_name != scope) {
                     continue;
                 }
                 let app = AtspiElement::new(bus_name.clone(), path, self.frame.pid());
-                let Ok(frames) = list_children(shared.inner(), &app).await else {
-                    continue;
+                let frames = match list_children(shared.inner(), &app).await {
+                    Ok(frames) => frames,
+                    Err(_) if complete => return Ok(None),
+                    Err(_) => continue,
                 };
                 for (frame_bus, frame_path) in frames {
                     let frame = AtspiElement::new(frame_bus, frame_path, self.frame.pid());
-                    let Ok(node) = read_node(shared.inner(), &frame).await else {
-                        continue;
+                    let node = match read_node(shared.inner(), &frame).await {
+                        Ok(node) => node,
+                        Err(_) if complete => return Ok(None),
+                        Err(_) => continue,
                     };
                     let Some(states) = node.traits.states.present() else {
+                        if complete {
+                            return Ok(None);
+                        }
                         continue;
                     };
                     if wanted(frame.path(), states) {
                         found.push(frame);
                         if found.len() >= most {
-                            return Ok(found);
+                            return Ok(Some(found));
                         }
                     }
                 }
             }
-            Ok(found)
+            Ok(Some(found))
         })
-        .unwrap_or_default()
+        .ok()
+        .flatten()
     }
 }
 
 impl FocusTxn<'_> {
+    /// Every frame of the session that reports itself active, as bus name and
+    /// path. `None` when the registry cannot be read or any frame's state
+    /// cannot be read, so a partial scan never stands in for the whole session.
+    pub(super) fn active_frames(&self) -> Option<Vec<(String, String)>> {
+        let frames = self.frames_where(
+            None,
+            |_, states| StateBits::new(states).has(ACTIVE),
+            usize::MAX,
+            true,
+        )?;
+        Some(
+            frames
+                .iter()
+                .map(|frame| (frame.bus_name().to_owned(), frame.path().to_owned()))
+                .collect(),
+        )
+    }
+
+    pub(super) fn own_frame(&self) -> (&str, &str) {
+        (self.frame.bus_name(), self.frame.path())
+    }
+
     pub(super) fn arm_wake(&self) {
         if self.wake.borrow().is_some() {
             return;

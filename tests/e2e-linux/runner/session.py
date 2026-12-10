@@ -15,12 +15,12 @@ from oracle import proc as process
 from runner.session_environment import _PAYLOAD, _ENV_KEYS
 HARNESS_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = HARNESS_ROOT.parent.parent
-SCRIPTS_DIR = REPO_ROOT / "scripts"
+SESSION_DIR = HARNESS_ROOT / "session"
 
-SCRIPT_PRIVATE_SESSION = SCRIPTS_DIR / "private-session.sh"
-SCRIPT_MUTTER_SHELL = SCRIPTS_DIR / "private-mutter-shell.sh"
-SCRIPT_WAYLAND_SHELL = SCRIPTS_DIR / "private-wayland-shell.sh"
-SCRIPT_WLROOTS_SHELL = SCRIPTS_DIR / "private-wlroots-shell.sh"
+SCRIPT_PRIVATE_SESSION = SESSION_DIR / "private-session.sh"
+SCRIPT_MUTTER_SHELL = SESSION_DIR / "private-mutter-shell.sh"
+SCRIPT_WAYLAND_SHELL = SESSION_DIR / "private-wayland-shell.sh"
+SCRIPT_WLROOTS_SHELL = SESSION_DIR / "private-wlroots-shell.sh"
 
 _INNER_WRAPPERS = {
     "x11-openbox": (),

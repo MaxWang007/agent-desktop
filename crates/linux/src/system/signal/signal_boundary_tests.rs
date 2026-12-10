@@ -25,7 +25,8 @@ fn successor(code: &ErrorCode) -> Option<ErrorCode> {
         ErrorCode::PolicyDenied => Some(ErrorCode::AppUnresponsive),
         ErrorCode::AppUnresponsive => Some(ErrorCode::TreeTooLarge),
         ErrorCode::TreeTooLarge => Some(ErrorCode::Internal),
-        ErrorCode::Internal => None,
+        ErrorCode::Internal => Some(ErrorCode::TextDropped),
+        ErrorCode::TextDropped => None,
     }
 }
 

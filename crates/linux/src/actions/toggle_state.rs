@@ -11,7 +11,7 @@ use super::click::{
     refusal, run_single_rung,
 };
 use super::write::mutation::WriteReply;
-use crate::tree::capabilities::action_names::{toggle_verbs, verbs_for};
+use crate::tree::capabilities::action_names::verbs_for;
 use crate::tree::capabilities::action_read::NodeView;
 use crate::tree::vocabulary::role_numbers::TOGGLE_BUTTON;
 use crate::tree::vocabulary::role_numbers::carries_checked;
@@ -156,13 +156,13 @@ pub(super) fn toggle_reporting(
     target: &Target<'_>,
     desired: Option<bool>,
     clicked: bool,
+    verbs: &[&str],
 ) -> Result<ActionResult, AdapterError> {
     let action = action_for(desired);
     let view = target.view()?;
     guard_role(view.role(), &action)?;
     let current = read_flag(&view)?;
     let names = names_of(&view)?;
-    let verbs = toggle_verbs(desired);
     let wanted = desired.unwrap_or(current == Flag::Off);
     let run = || {
         drive_to(

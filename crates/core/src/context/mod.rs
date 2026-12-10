@@ -219,6 +219,7 @@ impl CommandContext {
             timeout_ms: None,
             verified_point: None,
             expected_process: None,
+            typing_mode: crate::actions::TypingMode::default(),
         }
     }
 

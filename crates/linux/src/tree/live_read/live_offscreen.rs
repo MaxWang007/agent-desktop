@@ -6,9 +6,9 @@ use futures_util::future::join3;
 use zbus::Connection;
 
 use super::display_bounds;
+pub(crate) use super::popup_owner::popup_owner;
 use crate::system::display::session_capabilities::{DesktopTransport, SessionCapabilities};
 use crate::system::window::surface_share::read_surface_shared;
-use crate::system::x11::popup_owner::PopupOwner;
 use crate::system::x11::protocol::FrameWindow;
 use crate::system::x11::protocol::WindowX11State;
 use crate::system::x11::stacking::frame_window_state;
@@ -186,26 +186,6 @@ pub(crate) fn pointer_placement(
         return shell::live_state::placement(bus, element, deadline);
     }
     place(caps, bus, element, deadline)
-}
-
-/// The managed client that owns the popup `element` belongs to: the unique X
-/// client of its menu owner's or combo box's window, when it has one.
-pub(crate) fn popup_owner(
-    bus: &SharedBus,
-    caps: &Arc<SessionCapabilities>,
-    element: &AtspiElement,
-    deadline: Deadline,
-) -> PopupOwner {
-    element
-        .menu_owner()
-        .or_else(|| element.ancestry().combo_owner())
-        .and_then(|owner| {
-            read_surface_shared(bus, caps, &owner, deadline)
-                .ok()
-                .flatten()
-        })
-        .and_then(|(_, state)| state.unique_client())
-        .map_or(PopupOwner::Unknown, PopupOwner::Client)
 }
 
 /// Only the transform of the element's frame and its toolkit: what a global

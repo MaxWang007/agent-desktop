@@ -108,7 +108,7 @@ def stale_ref_after_ui_change(ctx: LegContext) -> None:
 
 
 def preferences_showing(tree) -> bool:
-    return any("SHOWING" in node.states for node in tree.find(name="Preferences"))
+    return any("SHOWING" in node.states for node in tree.find(role=35))
 
 
 @implementation("observation.selector_wait_resolves")

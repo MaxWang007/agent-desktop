@@ -29,7 +29,7 @@ CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\s*\([^)]*
 
 SINKS = re.compile(
     r"(?<![A-Za-z0-9_])(?:synthesize_key|synthesize_text|synthesize_mouse|"
-    r"synthesize_mouse_after|synthesize_drag|synthesize_scroll_at|post_to_pid)"
+    r"synthesize_mouse_after|synthesize_drag|synthesize_scroll_at|post_to_pid|post_unicode_chunk)"
     r"(?![A-Za-z0-9_])"
     r"|CGEvent\s*::"
     r"|\.post\s*\("
@@ -115,6 +115,14 @@ LANES = {
     ("crates/macos/src/actions/type_text.rs", "execute_type"): (
         "branch",
         "headed typing and the focused-cell background path are separate arms",
+    ),
+    ("crates/macos/src/actions/echo_typing.rs", "send"): (
+        "branch",
+        "each chunk re-checks the headed or the focused contract before it posts",
+    ),
+    ("crates/macos/src/actions/type_text.rs", "send_without_echo"): (
+        "branch",
+        "the echo fallback picks the headed or the focused sender",
     ),
     ("crates/macos/src/system/key_dispatch.rs", "press_for_app"): (
         "dispatcher",

@@ -58,7 +58,7 @@ Yes. It is licensed under [Apache-2.0](../LICENSE).
 
 Snapshots, window titles, clipboard reads, notifications, screenshots, and command results contain the desktop content you asked to read. `--debug --screenshot PATH.html` writes a local HTML page with a screenshot and the accessibility data. Session traces redact sensitive structured fields, but they can keep evidence artifacts. Keep these files and your agent's transcripts private. Redaction does not make a screenshot safe to publish.
 
-The native CLI does not require a remote model service. The optional [JEV helper](../skills/jev-desktop/SKILL.md) sends your goal and screen descriptions to the model provider you configure. Use it only with data that provider may see.
+The native CLI does not require a remote model service. When you connect it to a decision model or LLM loop, your caller sends screen descriptions to the model provider you configure. Use it only with data that provider may see.
 
 Probe captures under `probes/` record technical details such as OS versions and window geometry. Review them before publishing, even after you redact identity fields.
 

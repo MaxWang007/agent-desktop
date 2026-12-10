@@ -64,13 +64,14 @@ fn x11_caps() -> SessionCapabilities {
 }
 
 #[test]
-fn an_active_window_that_is_no_client_is_an_unreadable_front() {
+fn a_stale_active_window_reads_as_a_front_with_no_focused_window() {
     let read = X11Read::Ready(ClientList {
         active: Some(77),
         clients: vec![client(1, 10, false)],
     });
-    let error = front_from_read(read, &x11_caps(), || vec![1]).unwrap_err();
-    assert_eq!(error.code, agent_desktop_core::ErrorCode::AppUnresponsive);
+    let view = front_from_read(read, &x11_caps(), || vec![1]).unwrap();
+    assert!(view.focused.is_none());
+    assert_eq!(view.top.unwrap().id, "1");
 }
 
 #[test]

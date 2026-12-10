@@ -464,7 +464,7 @@ jobs:
             # shellcheck disable=SC2016
             echo '- `lib/agent-desktop-macos-helper` — required helper, colocated for dylib-image discovery' >> "$STAGE/README.md"
           elif [ "$RUNNER_OS" = "Linux" ]; then
-            cat scripts/ffi-archive-readme-linux.md >> "$STAGE/README.md"
+            cat crates/ffi/archive-readme-linux.md >> "$STAGE/README.md"
             # shellcheck disable=SC2016
             echo '- `lib/agent-desktop-linux-clipboard-owner` — clipboard owner helper, colocated for library-image discovery' >> "$STAGE/README.md"
           elif [ "$RUNNER_OS" = "Windows" ]; then

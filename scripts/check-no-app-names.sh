@@ -342,22 +342,31 @@ runtime_lines() {
 # ALLOWED exempts a platform literal, never a comparison of an identity field:
 # a rule 3 line is reported even when an allowed literal shares it.
 hit_lines() {
-    local clean="$WORK/clean.txt" compared="$WORK/compared.txt" tags="$WORK/tags.txt"
-    sed -E "s#${ALLOWED}#@#g" "$1" > "$clean"
-    sed -E "s#${THREAD_NAME}#@#g" "$1" > "$compared"
+    local quoted="$WORK/quoted.txt" clean="$WORK/clean.txt" compared="$WORK/compared.txt" tags="$WORK/tags.txt" grep_rc
+    set +e
+    LC_ALL=C grep -F '"' "$1" > "$quoted"
+    grep_rc=$?
+    set -e
+    if [ "$grep_rc" -eq 1 ]; then
+        return 0
+    elif [ "$grep_rc" -ne 0 ]; then
+        return "$grep_rc"
+    fi
+    LC_ALL=C sed -E "s#${ALLOWED}#@#g" "$quoted" > "$clean"
+    LC_ALL=C sed -E "s#${THREAD_NAME}#@#g" "$quoted" > "$compared"
     {
-        { grep -n -F -f "$WORK/patterns.txt" "$clean" 2>/dev/null || true; } |
+        { LC_ALL=C grep -n -F -f "$WORK/patterns.txt" "$clean" 2>/dev/null || true; } |
             sed 's/:.*$/ rule 1: names an application/'
-        { grep -nE "$RULE2" "$clean" 2>/dev/null || true; } |
+        { LC_ALL=C grep -nE "$RULE2" "$clean" 2>/dev/null || true; } |
             sed 's/:.*$/ rule 2: application identity/'
-        { grep -nE "$RULE3" "$compared" 2>/dev/null || true; } |
+        { LC_ALL=C grep -nE "$RULE3" "$compared" 2>/dev/null || true; } |
             sed 's/:.*$/ rule 3: identity field comparison/'
     } > "$tags"
     awk '
         FILENAME == ARGV[1] { n = index($0, " "); m[++c] = substr($0, 1, n - 1); t[c] = substr($0, n + 1); need[m[c]] = 1; next }
         FNR in need { L[FNR] = $0 }
         END { for (k = 1; k <= c; k++) print L[m[k]] "  [" t[k] "]" }
-    ' "$tags" "$1" | LC_ALL=C sort -u
+    ' "$tags" "$quoted" | LC_ALL=C sort -u
 }
 
 cleanup_fixture_tree() {

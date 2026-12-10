@@ -28,6 +28,39 @@ pub fn foreground_denied(
     }))
 }
 
+/// The refusal of a hit-test request that only the pointer could deliver. A
+/// headless hit-test request is refused by the policy alone, before the
+/// transport is asked where the element is; a request that allows the pointer
+/// gets the transport's answer. A non-pointer request is not refused here.
+pub(crate) fn pointer_only_refusal(
+    request: &ActionRequest,
+    (handle, adapter): (&crate::NativeHandle, &dyn crate::PlatformAdapter),
+    deadline: crate::Deadline,
+) -> Option<AdapterError> {
+    if !request.action.requires_hit_test() {
+        return None;
+    }
+    if !request.policy.allow_cursor_move {
+        return Some(pointer_required(request));
+    }
+    adapter.pointer_position_refusal(handle, deadline)
+}
+
+fn pointer_required(request: &ActionRequest) -> AdapterError {
+    AdapterError::policy_denied_for_policy(
+        format!(
+            "{} needs the pointer, which the interaction policy does not allow",
+            request.action.name()
+        ),
+        request.policy,
+    )
+    .with_suggestion(crate::headed_mode_suggestion("moves the pointer"))
+    .with_details(json!({
+        "kind": "pointer_required",
+        "physical_delivery_started": false,
+    }))
+}
+
 /// Refuses `request` when its policy does not permit the effect the platform
 /// declared for it, and reports the declared reason as `details.kind`.
 pub(crate) fn require_declared(

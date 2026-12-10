@@ -51,16 +51,16 @@ pub(crate) fn editable_text_ignored(policy: InteractionPolicy, action: &str) -> 
     .with_disposition(DeliverySemantics::not_delivered())
 }
 
-fn too_long<E>(_: E) -> AdapterError {
+pub(super) fn too_long<E>(_: E) -> AdapterError {
     AdapterError::new(ErrorCode::InvalidArgs, "The text is too long to address")
         .with_disposition(DeliverySemantics::not_delivered())
 }
 
-fn offset(value: usize) -> Result<i32, AdapterError> {
+pub(super) fn offset(value: usize) -> Result<i32, AdapterError> {
     i32::try_from(value).map_err(too_long)
 }
 
-fn text_error(error: AdapterError, text: &str, secure: bool) -> AdapterError {
+pub(super) fn text_error(error: AdapterError, text: &str, secure: bool) -> AdapterError {
     with_value_chars(scrub(error, text, secure), text.chars().count())
 }
 
@@ -98,11 +98,11 @@ impl LiveText<'_> {
         self.send("SetTextContents", &(text,), WriteKind::SetTextContents)
     }
 
-    fn delete(&self, range: (i32, i32)) -> Result<WriteReply, AdapterError> {
+    pub(super) fn delete(&self, range: (i32, i32)) -> Result<WriteReply, AdapterError> {
         self.send("DeleteText", &range, WriteKind::DeleteText)
     }
 
-    fn insert(&self, at: (i32, i32), text: &str) -> Result<WriteReply, AdapterError> {
+    pub(super) fn insert(&self, at: (i32, i32), text: &str) -> Result<WriteReply, AdapterError> {
         self.send("InsertText", &(at.0, text, at.1), WriteKind::InsertText)
     }
 
@@ -113,12 +113,12 @@ impl LiveText<'_> {
         })
     }
 
-    fn unit(&self) -> LengthUnit {
+    pub(super) fn unit(&self) -> LengthUnit {
         let target = self.target;
         insert_length_unit(&toolkit_of(target.bus, target.element, target.deadline))
     }
 
-    fn caret(&self) -> Result<Option<CaretAndSelection>, AdapterError> {
+    pub(super) fn caret(&self) -> Result<Option<CaretAndSelection>, AdapterError> {
         let target = self.target;
         read_caret_and_selection(target.bus, target.element, target.deadline)
     }
@@ -138,7 +138,7 @@ pub(crate) fn observe(
     )
 }
 
-fn after_delete(cause: Option<AdapterError>) -> AdapterError {
+pub(super) fn after_delete(cause: Option<AdapterError>) -> AdapterError {
     let uncertain = cause
         .as_ref()
         .is_some_and(|error| error.disposition == DeliverySemantics::uncertain());
@@ -311,7 +311,7 @@ pub(crate) fn expected_after(before: &str, replaced: Range<usize>, text: &str) -
     Some(spliced)
 }
 
-fn unreadable_caret() -> AdapterError {
+pub(super) fn unreadable_caret() -> AdapterError {
     AdapterError::new(
         ErrorCode::ActionFailed,
         "The caret position could not be read, so the text was not inserted",

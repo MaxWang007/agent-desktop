@@ -22,6 +22,8 @@ pub struct ActionResult {
     /// has no witness or the platform could not read one.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub effect: Option<crate::actions::observed_effect::ObservedEffect>,
+    #[serde(skip)]
+    pub(crate) typing_evidence: Option<crate::typing::EchoStatus>,
     #[serde(deserialize_with = "deserialize_action_disposition")]
     disposition: DeliverySemantics,
 }
@@ -54,6 +56,7 @@ impl ActionResult {
             surfaces: Vec::new(),
             details: None,
             effect: None,
+            typing_evidence: None,
             disposition: DeliverySemantics::not_delivered(),
         }
     }
@@ -66,6 +69,7 @@ impl ActionResult {
             surfaces: Vec::new(),
             details: None,
             effect: None,
+            typing_evidence: None,
             disposition: default_action_disposition(),
         }
     }

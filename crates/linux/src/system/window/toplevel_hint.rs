@@ -63,20 +63,22 @@ pub(crate) fn classify(title: &str, app_hint: Option<&str>, handles: &[ToplevelH
 }
 
 /// Whether the compositor's own record of the activated toplevel agrees with a
-/// frame that reports itself the one active window. A compositor that gives
-/// no activation state has no record to disagree, and a record that names no
-/// toplevel, several, or one with another title does.
-#[cfg(test)]
+/// frame that reports itself the one active window. A compositor that gives no
+/// activation state cannot prove it, several activated toplevels are
+/// contradictory, and a title that names no toplevel, several, or one that is
+/// not activated disagrees.
 pub(crate) fn activated_agrees(title: &str, handles: &[ToplevelHint]) -> bool {
-    let mut known = handles
+    let mut activated = handles
         .iter()
-        .filter(|handle| !handle.closed && handle.activation_known)
-        .peekable();
-    if known.peek().is_none() {
-        return true;
-    }
-    let activated: Vec<&ToplevelHint> = known.filter(|handle| handle.activated).collect();
-    activated.len() == 1 && activated[0].title.as_deref() == Some(title)
+        .filter(|handle| !handle.closed && handle.activation_known && handle.activated);
+    let (Some(only), None) = (activated.next(), activated.next()) else {
+        return false;
+    };
+    let titled = handles
+        .iter()
+        .filter(|handle| !handle.closed && handle.title.as_deref() == Some(title))
+        .count();
+    titled == 1 && only.title.as_deref() == Some(title)
 }
 
 #[cfg(test)]

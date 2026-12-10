@@ -128,3 +128,38 @@ fn a_request_that_needs_no_position_never_asks() {
     .expect("a known position is not refused");
     assert_eq!(positionless.asked.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_headless_request_only_a_pointer_could_deliver_is_refused_by_policy_first() {
+    let positionless = adapter(true);
+    let error = judge_pointer_only(&positionless, &ActionRequest::headless(Action::Click), None)
+        .expect_err("a headless click with no verb needs the pointer");
+    assert_eq!(error.code, ErrorCode::PolicyDenied);
+    assert_eq!(error.disposition, DeliverySemantics::not_delivered());
+    let details = error.details.expect("details");
+    assert_eq!(details["kind"], "pointer_required");
+    assert_eq!(positionless.asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_headless_hover_is_refused_by_policy_before_the_adapter() {
+    let positionless = adapter(true);
+    let error = judge_pointer_only(&positionless, &ActionRequest::headless(Action::Hover), None)
+        .expect_err("headless hover needs the pointer");
+    assert_eq!(error.code, ErrorCode::PolicyDenied);
+    assert_eq!(error.details.expect("details")["kind"], "pointer_required");
+    assert_eq!(positionless.asked.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_headless_nonpointer_action_is_not_refused_as_pointer_only() {
+    let positionless = adapter(true);
+    let error = judge_pointer_only(
+        &positionless,
+        &ActionRequest::headless(Action::Expand),
+        None,
+    )
+    .expect_err("expand is not supported");
+    assert_eq!(error.code, ErrorCode::ActionNotSupported);
+    assert_eq!(positionless.asked.load(Ordering::SeqCst), 0);
+}

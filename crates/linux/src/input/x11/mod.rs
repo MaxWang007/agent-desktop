@@ -13,6 +13,7 @@ pub(crate) mod seam_log_tests;
 pub(crate) mod session;
 pub(crate) mod signal_release;
 pub(crate) mod sink_error;
+pub(crate) mod stream;
 pub(crate) mod verify;
 #[cfg(test)]
 pub(crate) mod wire_hooks_tests;

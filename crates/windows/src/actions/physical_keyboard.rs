@@ -3,6 +3,9 @@
 //! synthesis. Null-handle `PressKey` synthesizes globally with no element
 //! gate.
 
+#[cfg(target_os = "windows")]
+use agent_desktop_core::actions::TypingMode;
+#[cfg(target_os = "windows")]
 use agent_desktop_core::{
     Action, ActionResult, ActionStep, AdapterError, Deadline, InteractionPolicy, KeyCombo,
     StepMechanism,
@@ -13,7 +16,11 @@ use agent_desktop_core::{ChainRung, DeliveryOutcome, execute_chain};
 #[cfg(target_os = "windows")]
 use crate::actions::chain::{offered, poll_until, rung};
 #[cfg(target_os = "windows")]
+use crate::actions::echo_typing::{self, TypingAttachment, paces_with_echo};
+#[cfg(target_os = "windows")]
 use crate::actions::edit_replace::{insert_text, native_edit};
+#[cfg(target_os = "windows")]
+use crate::actions::focus::keyboard_focus_ready;
 #[cfg(target_os = "windows")]
 use crate::actions::physical_target::ensure_elevation_allows;
 use crate::actions::physical_target::{
@@ -23,6 +30,8 @@ use crate::actions::physical_target::{
 use crate::actions::value_write::{invoke_value_set, value_writable};
 use crate::input::keyboard::{preflight_text, synthesize_key, synthesize_text};
 use crate::tree::element::UIAElement;
+#[cfg(target_os = "windows")]
+use std::cell::Cell;
 
 const TYPE_TEXT_LABEL: &str = "SendInput.type_text";
 #[cfg(target_os = "windows")]
@@ -36,23 +45,33 @@ const TYPE_SUGGESTION: &str =
     "Retry after a fresh snapshot, or use set-value on a writable value control.";
 const PRESS_KEY_LABEL: &str = "SendInput.press_key";
 
+/// The steps a `type` took and what it reports about echo typing.
+#[cfg(target_os = "windows")]
+pub(crate) struct TypeTextExecution {
+    pub(crate) steps: Vec<ActionStep>,
+    pub(crate) typing: TypingAttachment,
+}
+
 /// Types `text` by the first route that delivers. Under a headless policy
 /// that is an insert into a native edit control or an append through a writable
 /// value, in that order, both of which leave the foreground alone;
 /// `SendInput` takes the foreground, so the chain withholds it there and refuses with
 /// `POLICY_DENIED` only when no background route was offered. Under a headed
-/// policy `SendInput` runs alone. A background rung reads the control back.
+/// policy `SendInput` runs alone, paced by echo reads while the field answers
+/// them.
 #[cfg(target_os = "windows")]
 pub(crate) fn type_text_steps(
     element: &UIAElement,
     text: &str,
     policy: InteractionPolicy,
+    typing_mode: TypingMode,
     deadline: Deadline,
-) -> Result<Vec<ActionStep>, AdapterError> {
+) -> Result<TypeTextExecution, AdapterError> {
     let background = !policy.allow_focus_steal;
     let edit = native_edit(element);
     let appendable = value_writable(element) && append_target(read_text(element).as_deref());
     let offer = type_routes(background, edit.is_some(), appendable);
+    let typing = Cell::new(None);
     let mut insert = || {
         let Some(edit) = &edit else {
             return Ok(DeliveryOutcome::NotDelivered);
@@ -81,16 +100,32 @@ pub(crate) fn type_text_steps(
     };
     let mut physical = || {
         preflight_text(text, deadline)?;
-        let focus_ready = ensure_keyboard_delivery_ready(element, deadline)?;
-        type_text_from_gate(text, focus_ready, deadline, |deadline| {
-            match ensure_keyboard_delivery_ready(element, deadline)? {
-                true => Ok(()),
-                false => Err(focus_lost_before_delivery()),
+        if !ensure_keyboard_delivery_ready(element, deadline)? {
+            return Err(focus_lost_before_delivery());
+        }
+        let verify = |_deadline: Deadline| match keyboard_focus_ready(element)? {
+            true => Ok(()),
+            false => Err(focus_lost_before_delivery()),
+        };
+        if !paces_with_echo(typing_mode) {
+            type_text_from_gate(text, true, deadline, verify)?;
+            return Ok(DeliveryOutcome::from_delivery(true, false));
+        }
+        match echo_typing::type_paced(element, text, deadline)? {
+            Some(report) => {
+                echo_typing::refuse_drop_behind_uipi(element, &report)?;
+                typing.set(Some(TypingAttachment::Paced(report)));
             }
-        })?;
+            _ => {
+                type_text_from_gate(text, true, deadline, verify)?;
+                typing.set(Some(TypingAttachment::Unobserved(
+                    echo_typing::unobserved_report(text)?,
+                )));
+            }
+        }
         Ok(DeliveryOutcome::from_delivery(true, false))
     };
-    execute_chain(
+    let steps = execute_chain(
         &mut offered([
             rung(INSERT_LABEL, offer.insert, false, &mut insert),
             rung(APPEND_LABEL, offer.append, false, &mut append),
@@ -99,7 +134,15 @@ pub(crate) fn type_text_steps(
         policy,
         deadline,
         TYPE_SUGGESTION,
-    )
+    )?;
+    let typing = match typing.take() {
+        Some(attachment) => attachment,
+        None if paces_with_echo(typing_mode) => {
+            TypingAttachment::Unobserved(echo_typing::unobserved_report(text)?)
+        }
+        None => TypingAttachment::Absent,
+    };
+    Ok(TypeTextExecution { steps, typing })
 }
 
 /// Which background rungs a `type` offers. Both leave the foreground alone,

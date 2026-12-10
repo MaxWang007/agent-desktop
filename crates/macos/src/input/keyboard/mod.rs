@@ -57,6 +57,23 @@ pub(crate) fn preflight_text(text: &str, deadline: Deadline) -> Result<(), Adapt
     crate::input::keyboard::keyboard_event::preflight_text(text, deadline)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn text_chunks(text: &str) -> Result<Vec<Vec<u16>>, AdapterError> {
+    crate::input::keyboard::keyboard_event::text_chunks(text)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn post_unicode_chunk(
+    chunk: &[u16],
+    target_pid: i32,
+    deadline: Deadline,
+    delivery: &mut crate::actions::DeliveryTracker,
+) -> Result<(), AdapterError> {
+    crate::input::keyboard::keyboard_event::post_unicode_chunk(
+        chunk, target_pid, deadline, delivery,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

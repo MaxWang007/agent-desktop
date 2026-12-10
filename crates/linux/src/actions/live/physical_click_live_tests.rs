@@ -55,7 +55,7 @@ Gtk.main()
 "#;
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn ref_multiclick_stops_at_a_changed_receiver_and_preserves_the_gesture() {
     for count in [2, 3] {
         for mode in ["stable", "late"] {
@@ -188,7 +188,7 @@ Gtk.main()
 "#;
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn a_motion_triggered_cover_is_rechecked_before_the_first_button() {
     use crate::input::physical::target_pointer::{ClickSpec, click_steps};
     use agent_desktop_core::{

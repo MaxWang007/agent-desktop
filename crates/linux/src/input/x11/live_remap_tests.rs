@@ -31,7 +31,7 @@ fn wait_for_keysyms(display: &str, code: u8, wanted: &[u32]) -> bool {
 }
 
 #[test]
-#[ignore = "needs scripts/private-session.sh --wm"]
+#[ignore = "needs tests/e2e-linux/session/private-session.sh --wm"]
 fn live_text_after_own_pending_remap_reaches_the_editor_and_bad_recovery_refuses() {
     use super::xtest_sink::XtestSink;
     use crate::input::{
@@ -166,7 +166,7 @@ fn live_text_after_own_pending_remap_reaches_the_editor_and_bad_recovery_refuses
 }
 
 #[test]
-#[ignore = "needs scripts/private-session.sh --wm"]
+#[ignore = "needs tests/e2e-linux/session/private-session.sh --wm"]
 fn live_a_remap_left_by_a_killed_client_is_restored_by_the_next_call() {
     let display = private_display();
     let map = observed_keymap(&display);

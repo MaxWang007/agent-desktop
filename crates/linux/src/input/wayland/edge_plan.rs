@@ -8,7 +8,7 @@ use super::sink::Edge;
 use crate::input::keyboard::key_names::KEYSYM_SHIFT_L;
 use crate::input::keyboard::keysym_step::KeysymStep;
 
-const DRAIN: Duration = Duration::from_millis(150);
+pub(super) const DRAIN: Duration = Duration::from_millis(150);
 const SHIFT_SETTLE: Duration = Duration::from_millis(100);
 
 pub(crate) fn lead_batches() -> Vec<Batch> {
@@ -42,4 +42,20 @@ pub(crate) fn keysym_batches(chunks: &[Vec<KeysymStep>]) -> Vec<Batch> {
         last.settle = DRAIN;
     }
     batches
+}
+
+/// Converts one echo-streamed chunk of keysym steps into edge batches without
+/// a trailing fixed drain sleep.
+pub(crate) fn keysym_stream_batches(keys: &[KeysymStep]) -> Vec<Batch> {
+    keys.iter()
+        .map(|step| {
+            Batch::of(
+                vec![Edge::Key {
+                    keysym: step.keysym,
+                    down: step.down,
+                }],
+                Duration::ZERO,
+            )
+        })
+        .collect()
 }

@@ -27,8 +27,8 @@ on:
       - 'scripts/check-elf-glibc-floor.sh'
       - 'scripts/check-elf-glibc-floor-selftest.sh'
       - 'scripts/check-linux-archive-contents.sh'
-      - 'scripts/ffi-archive-readme-linux.md'
-      - 'scripts/private-session.sh'
+      - 'crates/ffi/archive-readme-linux.md'
+      - 'tests/e2e-linux/session/private-session.sh'
       - 'tests/linux-dist/**'
       - 'tests/ffi-python/**'
       - 'scripts/ci-ffi-helper-discovery-smoke.sh'
@@ -309,7 +309,7 @@ jobs:
 
           Docs: https://github.com/vercel-labs/agent-desktop/tree/main/skills/agent-desktop-ffi
           EOF
-          cat scripts/ffi-archive-readme-linux.md >> "$STAGE/README.md"
+          cat crates/ffi/archive-readme-linux.md >> "$STAGE/README.md"
           # shellcheck disable=SC2016
           echo '- `lib/agent-desktop-linux-clipboard-owner` — clipboard owner helper, colocated for library-image discovery' >> "$STAGE/README.md"
           (cd "$STAGE" && sha256sum lib/* include/* LICENSE > SHA256SUMS)
@@ -450,15 +450,15 @@ jobs:
           mkdir -p target/release-ffi target/release
           cp "$FFI_DIR/lib/libagent_desktop_ffi.so" target/release-ffi/
           cp "$FFI_DIR/lib/agent-desktop-linux-clipboard-owner" target/release/
-          AGENT_DESKTOP_WM_ROOT=/ scripts/private-session.sh --wm -- \
+          AGENT_DESKTOP_WM_ROOT=/ tests/e2e-linux/session/private-session.sh --wm -- \
             scripts/ci-ffi-helper-discovery-smoke.sh
 
       - name: Real C consumer against the extracted FFI archive
         run: |
-          AGENT_DESKTOP_WM_ROOT=/ scripts/private-session.sh --wm -- \
+          AGENT_DESKTOP_WM_ROOT=/ tests/e2e-linux/session/private-session.sh --wm -- \
             tests/linux-dist/run-consumer.sh "$(ls -d extracted/agent-desktop-ffi-v/agent-desktop-ffi-v*)"
 
       - name: Packed npm install from the extracted CLI archive
         run: |
-          AGENT_DESKTOP_WM_ROOT=/ scripts/private-session.sh --wm -- \
+          AGENT_DESKTOP_WM_ROOT=/ tests/e2e-linux/session/private-session.sh --wm -- \
             tests/linux-dist/run-npm-install.sh "archives"

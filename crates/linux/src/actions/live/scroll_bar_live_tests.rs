@@ -42,7 +42,7 @@ Gtk.main()
 "#;
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn tied_scroll_bars_refuse_without_writes_and_a_unique_bar_moves_only_its_value() {
     for route in ["direct", "crawl"] {
         let mut launched = Launched::new();

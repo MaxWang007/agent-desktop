@@ -37,7 +37,7 @@ Gtk.main()
 "#;
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn selection_replacement_reports_a_row_withdrawn_after_clear_and_selects_a_stable_row() {
     for mode in ["stable", "withdraw", "row"] {
         let mut launched = Launched::new();

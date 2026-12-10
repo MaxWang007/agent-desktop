@@ -45,17 +45,18 @@ pub(super) fn gate_of(desktop: &DesktopTransport) -> Result<(), AdapterError> {
 }
 
 /// A Wayland session cannot activate a window, so the only window that takes
-/// input is one that is already active: its frame reports ACTIVE and it is the
-/// one frame of the whole session that does. Anything else keeps the refusal.
-#[cfg(test)]
+/// input is one that is already active: its frame reports ACTIVE, it is the one
+/// frame of the whole session that does, and the compositor's activated
+/// toplevel is the one titled like it. Anything else keeps the refusal.
 pub(super) fn already_active(
     frame: &FrameView,
     active_frames: Option<&[(String, String)]>,
     own: (&str, &str),
+    compositor_active: bool,
 ) -> Result<(), AdapterError> {
     let unique = active_frames
         .is_some_and(|frames| frames.len() == 1 && frames[0].0 == own.0 && frames[0].1 == own.1);
-    if frame.active == Some(true) && unique {
+    if frame.active == Some(true) && unique && compositor_active {
         Ok(())
     } else {
         Err(refusal(Cause::WaylandSession))

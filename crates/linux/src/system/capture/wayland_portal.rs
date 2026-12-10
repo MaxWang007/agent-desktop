@@ -10,6 +10,7 @@ use super::display::select;
 use super::wayland_crop::{crop_png, pixel_rect};
 use super::wayland_file::{path_of_uri, take_file};
 use super::wayland_portal_call::screenshot_uri;
+use crate::system::permissions::consent_record::PendingConsent;
 
 type Displays<'a> = &'a dyn Fn(Deadline) -> Result<Vec<DisplayInfo>, AdapterError>;
 
@@ -112,6 +113,7 @@ pub(crate) fn capture_wayland(
     target: &ScreenshotTarget,
     deadline: Deadline,
 ) -> Result<ImageBuffer, AdapterError> {
+    let _pending = PendingConsent::start(deadline);
     capture_with(
         target,
         deadline,

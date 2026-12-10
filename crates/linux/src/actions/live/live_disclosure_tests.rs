@@ -167,7 +167,7 @@ app.run([])
 "#;
 
 #[test]
-#[ignore = "drives GTK in scripts/private-session.sh --wm"]
+#[ignore = "drives GTK in tests/e2e-linux/session/private-session.sh --wm"]
 fn a_menu_button_popover_with_only_a_label_expands_and_collapses_in_both_directions() {
     let scripts = Scripts {
         gtk3: "",

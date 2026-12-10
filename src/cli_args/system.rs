@@ -160,15 +160,11 @@ pub(crate) struct ResizeWindowCliArgs {
     #[command(flatten)]
     #[serde(flatten)]
     pub scope: WindowScope,
-    #[arg(
-        long,
-        help = "New window width in points on macOS, pixels on Windows and Linux"
-    )]
+    /// New window width in points on macOS, pixels on Windows and Linux
+    #[arg(long)]
     pub width: f64,
-    #[arg(
-        long,
-        help = "New window height in points on macOS, pixels on Windows and Linux"
-    )]
+    /// New window height in points on macOS, pixels on Windows and Linux
+    #[arg(long)]
     pub height: f64,
 }
 

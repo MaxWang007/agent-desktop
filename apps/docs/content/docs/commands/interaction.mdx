@@ -196,7 +196,21 @@ Provide either `--stdin` or a command-line value. To enter the text `--stdin`, p
 }
 ```
 
-`--interval-ms` types at a steady pace inside one command. A keystroke is one character together with the combining marks, emoji modifiers, and joined characters drawn with it, and CR LF counts as one. The first keystroke runs as a full ref action, and a headed one also focuses the target's window. The rest go to the same element, each taking the interaction lease only while it is delivered, so other agents can act between keystrokes. A headed keystroke is posted only while the target's process and focused element are unchanged, so a burst that loses focus stops with an error. The result adds `keystrokes` and `interval_ms`, and its `post_state` reads the field after the last keystroke. It stays `delivered_verified` only when that read shows the whole text; otherwise it is `delivered_unverified` with `verification_reason` set to `postcondition_mismatch`, `insufficient_evidence` (the text went in part way through the field), or `final_read_failed` (with no `post_state`). A `--wait-for` condition is waited on once, after the last keystroke. A failure after the first keystroke carries `details.typed_keystrokes` and `details.keystrokes` with a `delivered_unverified` disposition, because part of the text landed.
+By default `type` paces each chunk (up to 32 UTF-16 code units) by reading the field back, and reports `details.typing` (`chunks`, `confirmed_units`, `echo`, and `p50_echo_ms`; see [JSON output](/desktop/json-output#typing-details)). When a chunk leaves an observed prefix with a collapsed caret at its end, `type` retypes the unmatched tail once; on rewrites it stops without retyping.
+
+<table>
+  <thead>
+    <tr><th><code>details.typing.echo</code></th><th>Meaning</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>confirmed</code></td><td>Every chunk echoed as sent; <code>chunks</code> counts initial sends and <code>p50_echo_ms</code> is the median initial-send echo latency.</td></tr>
+    <tr><td><code>contradicted</code></td><td>The field holds rewritten text (autocorrect, autocomplete, or IME). No retype; result stays <code>delivered_unverified</code>.</td></tr>
+    <tr><td><code>dropped</code></td><td>Text stayed missing after one tail retype. Fails with <code>TEXT_DROPPED</code> (<code>delivered_unverified</code>) and confirmed UTF-16 length in <code>details</code>; read the field first and retype only what is still missing.</td></tr>
+    <tr><td><code>unavailable</code></td><td>Echo readback was not used or the field could not be read back (password, canvas, terminal, or one-shot semantic write). Unreadable fields stay <code>delivered_unverified</code>; one-shot semantic writes still run standard postcondition readback and can return <code>delivered_verified</code>.</td></tr>
+  </tbody>
+</table>
+
+`--interval-ms` keeps fixed-interval keystroke typing instead of echo-pacing: it types at a steady pace inside one command. A keystroke is one character together with the combining marks, emoji modifiers, and joined characters drawn with it, and CR LF counts as one. The first keystroke runs as a full ref action, and a headed one also focuses the target's window. The rest go to the same element, each taking the interaction lease only while it is delivered, so other agents can act between keystrokes. A headed keystroke is posted only while the target's process and focused element are unchanged, so a burst that loses focus stops with an error. The result adds `keystrokes` and `interval_ms`, and its `post_state` reads the field after the last keystroke. It stays `delivered_verified` only when that read shows the whole text; otherwise it is `delivered_unverified` with `verification_reason` set to `postcondition_mismatch`, `insufficient_evidence` (the text went in part way through the field), or `final_read_failed` (with no `post_state`). A `--wait-for` condition is waited on once, after the last keystroke. A failure after the first keystroke carries `details.typed_keystrokes` and `details.keystrokes` with a `delivered_unverified` disposition, because part of the text landed.
 
 ```bash
 agent-desktop type @s8f3k2p9:e2 "hello world" --interval-ms 60

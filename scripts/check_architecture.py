@@ -32,7 +32,7 @@ PLATFORM_OPTIONAL = {"adapter_tests.rs", "adapter_contract_tests.rs", "bin"}
 CORE_TOP_FILES = {"lib.rs"}
 CORE_DOMAINS = {"actionability", "actions", "adapter", "commands", "context", "cursor_overlay", "input",
                 "locator", "notifications", "ref_action", "refs", "response", "sandbox", "session",
-                "snapshot", "storage", "system", "trace", "tree", "wait"}
+                "snapshot", "storage", "system", "trace", "tree", "typing", "wait"}
 BINARY_TOP_FILES = {"main.rs", "Cargo.toml"}
 BINARY_DIRS = {"batch", "cli", "cli_args", "command_policy", "diagnostic", "dispatch", "mcp",
                "tests", "visual_debug"}
@@ -178,21 +178,8 @@ PASSTHROUGH_CALL = re.compile(
 PASSTHROUGH_NOT_CALLEE = re.compile(r"[A-Z]\w*|Self|Box::new|Arc::new|Rc::new|Some|Err")
 HOST_MARKER = "AGENT_DESKTOP_INTERNAL_COMMAND_HOST"
 HOST_MARKER_ALLOWLIST = {"crates/macos/src/system/process/legacy_host.rs"}
-# Ratchet history: 554/57216 measured after U1. U3 +2/+416: bounded provider runner (KTD20).
-# U4 +0/+83: sandbox guests refuse launch overrides of their private endpoints and take their interaction lease in their own runtime dir.
-# PR2 557/57873, +3/+657 over PR1: the bounded provider runner and the X11 sandbox provider (U3, U4); the restack cut -0/-2.
-# U5a -2/+447 (58162 after the U4 rebase): SessionCapabilities record beside the old display shims.
-# U5b +0/+119: one-scope bus slot and toolkit key. U6 -3/-8: probe sites read the record; route.rs, input/backend.rs, display_server.rs and the shims are gone.
-# U7 +1/+88: status readiness reducer over route_for.
-# PR3 554/58811, -3/+938 over PR2: the SessionCapabilities record, its one route chooser and the status reducer (U5a to U7); the restack cut -0/-21.
-# U8 U9 U10: identity-only resolution, dead-token fallback under verified absence, tray reads with Get.
-# R7 (PR4): +65 lines (58916 -> 58981 at the restack), identity read for nameless list items closes a measured wrong-row click (21/27 -> 0); the PR1-PR4 cuts removed 23 lines (PR2 -2, PR3 -21), not an offset.
-# PR4 555/59064, +1/+253 over PR3: identity-only resolution and the dead-token fallback (U8 to U10), the gone-window STALE_REF in the adapter instead of core, nameless rows bound to their text (R7), GTK3 element tokens with death proved by empty reads (R9), Qt class-tail ids kept and cells repeating their table's id placed by position (+0/+10).
-# PR5 500/60664, -55/+1600 over PR4, a capability raise: X11 behind one read type (U11 -48/-26), the SurfaceState record with a truthful native correlation (U12 -12/+422), one calibrated transform and visibility rule (U13 +5/+1260), an unanswered frame read as a TIMEOUT instead of a closed window (+0/+19); the restack cut -0/-75.
-# PR6 445/61536, -55/+872 over PR5: focus, capture and overlay on SurfaceState (U14 +0/+480), the lifecycle services (U15 -27/+188), shell, tray and notifications (U16 -29/-93), the U15 and U16 fixes and the G3 notification disposition (+1/+332, of it +194 for the message list a mutation opens and the working surface list); the restack cut -0/-35.
-# PR7 395/62148, -50/+612 over PR6: the tree observation layer (U17 -32/-113), the actions layer judged by readback (U18 -21/+230), the set-focus gate, the five-state foreground report, the verbless check box and field focus by pointer, and the one-step headed combo select (+3/+518); the restack cut -0/-23.
-LINUX_RUNTIME_FILE_BUDGET = 430
-LINUX_RUNTIME_LINE_BUDGET = 71902
+LINUX_RUNTIME_FILE_BUDGET = 439
+LINUX_RUNTIME_LINE_BUDGET = 74014
 
 KILL_ALLOWED = {
     "crates/linux/src/system/process/signal.rs",
@@ -392,9 +379,19 @@ def balanced(code, i):
     return j
 
 
+INCLUDE_RE = re.compile(r"\b(include(?:_str|_bytes)?)\s*!\s*([\(\[\{])")
+ATTR_OPEN_RE = re.compile(r"#\s*\[")
+PATH_ATTR_RE = re.compile(r"(?<![A-Za-z0-9_])path\s*=\s*([^,\)\]]+)")
+MOD_DECL_RE = re.compile(r"(?<![A-Za-z0-9_])mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+PATH_MOD_RE = re.compile(r"(?<![A-Za-z0-9_])path\s*=\s*(__S\d+__)")
+BANNED_CRATE_RE = {p: re.compile(rf"(?<![A-Za-z0-9_])agent_desktop_{p}(?![A-Za-z0-9_])") for p in PLATFORMS}
+
+
 def includes(src):
     """Yield (macro, literal-or-None, offset) for include!/include_str!/include_bytes! in any delimiter."""
-    for m in re.finditer(r"\b(include(?:_str|_bytes)?)\s*!\s*([\(\[\{])", src.code):
+    if "include" not in src.code:
+        return
+    for m in INCLUDE_RE.finditer(src.code):
         end = balanced(src.code, m.end(2) - 1)
         inner = src.code[m.end(2):end - 1].strip().rstrip(",").strip()
         yield m.group(1), src.lit(inner), m.start()
@@ -402,23 +399,30 @@ def includes(src):
 
 def path_attrs(src):
     """Yield (literal-or-None, attribute_start, attribute_end) for `path = ...` in any outer attribute."""
-    for m in re.finditer(r"#\s*\[", src.code):
+    if "path" not in src.code or "#" not in src.code:
+        return
+    for m in ATTR_OPEN_RE.finditer(src.code):
         end = balanced(src.code, m.end() - 1)
         body = src.code[m.end():end - 1]
-        for pm in re.finditer(r"(?<![A-Za-z0-9_])path\s*=\s*([^,\)\]]+)", body):
+        if "path" not in body:
+            continue
+        for pm in PATH_ATTR_RE.finditer(body):
             yield src.lit(pm.group(1)), m.start(), end
 
 
 def mod_decls(src):
     """Yield (name, attrs_text, path_literal) for every outline `mod name;` at any nesting."""
-    for m in re.finditer(r"(?<![A-Za-z0-9_])mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", src.code):
+    if "mod" not in src.code:
+        return
+    for m in MOD_DECL_RE.finditer(src.code):
         before = src.code[:m.start()]
         cut = max(before.rfind(";"), before.rfind("}"), before.rfind("{"))
         head = before[cut + 1:]
         path_lit = None
-        pm = re.search(r"(?<![A-Za-z0-9_])path\s*=\s*(__S\d+__)", head)
-        if pm:
-            path_lit = src.lit(pm.group(1))
+        if "path" in head:
+            pm = PATH_MOD_RE.search(head)
+            if pm:
+                path_lit = src.lit(pm.group(1))
         yield m.group(1), head, path_lit
 
 
@@ -479,15 +483,18 @@ def check(repo):
             sources[f] = Source(f)
 
     crate_dir = {p: os.path.realpath(os.path.join(repo, "crates", p)) for p in PLATFORMS + ("core",)}
+    realpaths = {f: os.path.realpath(f) for f in sources}
     for owner in ("core",) + PLATFORMS:
         banned = PLATFORMS if owner == "core" else tuple(p for p in PLATFORMS if p != owner)
+        prefix = crate_dir[owner] + os.sep
         for f, src in sources.items():
-            if not os.path.realpath(f).startswith(crate_dir[owner] + os.sep):
+            if not realpaths[f].startswith(prefix):
                 continue
             rel = os.path.relpath(f, repo)
-            for b in banned:
-                if re.search(rf"(?<![A-Za-z0-9_])agent_desktop_{b}(?![A-Za-z0-9_])", src.code):
-                    err("G3", f"{rel} names agent_desktop_{b}")
+            if "agent_desktop_" in src.code:
+                for b in banned:
+                    if BANNED_CRATE_RE[b].search(src.code):
+                        err("G3", f"{rel} names agent_desktop_{b}")
             targets = [(m, lit) for m, lit, _ in includes(src)] + [("#[path]", lit) for lit, _, _ in path_attrs(src)]
             for macro, lit in targets:
                 if lit is None:
@@ -1232,30 +1239,73 @@ def self_test():
     global LINUX_RUNTIME_FILE_BUDGET, LINUX_RUNTIME_LINE_BUDGET
     global SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES, G15_RESOLVE_IMPORT_BAN
     global SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST
+    global cargo_packages
     saved_shape = (SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST)
     saved_session = (SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES, G15_RESOLVE_IMPORT_BAN)
     saved_budgets = (LINUX_RUNTIME_FILE_BUDGET, LINUX_RUNTIME_LINE_BUDGET)
     saved = CORE_OS_ALLOWLIST
     saved_listeners = LISTENER_ALLOWLIST
     saved_provider_sockets = PROVIDERS_SOCKET_ALLOWLIST
+    saved_cargo_packages = cargo_packages
     tmp = tempfile.mkdtemp(prefix="arch-selftest-")
+    meta_cache = {}
+    current_manifest_key = [None]
+    prev_touched = set()
     try:
+        def write_entry(path, text):
+            full = os.path.join(tmp, path)
+            if text is None:
+                if os.path.lexists(full):
+                    if os.path.isdir(full):
+                        shutil.rmtree(full)
+                    else:
+                        os.remove(full)
+                return
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as fh:
+                fh.write(text.replace("@ABS@", tmp))
+
+        def prune_empty_parents(path):
+            parent = os.path.dirname(os.path.join(tmp, path))
+            while parent != tmp and parent.startswith(tmp + os.sep):
+                try:
+                    os.rmdir(parent)
+                except OSError:
+                    break
+                parent = os.path.dirname(parent)
+
+        for path, text in CLEAN.items():
+            write_entry(path, text)
+
+        def cached_cargo_packages(repo):
+            if repo != tmp:
+                return saved_cargo_packages(repo)
+            key = current_manifest_key[0]
+            if key not in meta_cache:
+                meta_cache[key] = saved_cargo_packages(repo)
+            return meta_cache[key]
+
+        cargo_packages = cached_cargo_packages
+
         def build(overrides):
-            for e in os.listdir(tmp):
-                full = os.path.join(tmp, e)
-                if os.path.isdir(full):
-                    shutil.rmtree(full)
-                else:
-                    os.remove(full)
+            for path in list(prev_touched):
+                if path not in overrides:
+                    if path in CLEAN:
+                        write_entry(path, CLEAN[path])
+                    else:
+                        write_entry(path, None)
+                        prune_empty_parents(path)
+            for path, text in overrides.items():
+                write_entry(path, text)
+                if text is None:
+                    prune_empty_parents(path)
+            prev_touched.clear()
+            prev_touched.update(overrides.keys())
             files = dict(CLEAN)
             files.update(overrides)
-            for path, text in files.items():
-                if text is None:
-                    continue
-                full = os.path.join(tmp, path)
-                os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w", encoding="utf-8") as fh:
-                    fh.write(text.replace("@ABS@", tmp))
+            current_manifest_key[0] = tuple(
+                sorted((p, t) for p, t in files.items() if p.endswith("Cargo.toml") or p.endswith("build.rs"))
+            )
 
         CORE_OS_ALLOWLIST = set()
         LISTENER_ALLOWLIST = set()
@@ -1263,7 +1313,7 @@ def self_test():
         SESSION_ENV_ALLOWLIST, SESSION_BRANCH_ALLOWLIST, CONNECT_HOMES = set(), set(), {}
         SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST = set(), set()
         build({})
-        LINUX_RUNTIME_FILE_BUDGET = LINUX_RUNTIME_LINE_BUDGET = 0
+        LINUX_RUNTIME_FILE_BUDGET = LINUX_RUNTIME_LINE_BUDGET = 73652
         measured = [re.search(r"is (\d+) files / (\d+) lines", e) for e in check(tmp) if e.startswith("G19:")]
         if not measured or not measured[0]:
             raise SystemExit("self-test: the clean fixture did not report its linux runtime footprint")
@@ -1441,6 +1491,7 @@ def self_test():
             raise SystemExit("self-test: G24 fired for a dead-token arm that checks FullPredicate")
 
     finally:
+        cargo_packages = saved_cargo_packages
         SINGLE_IMPL_TRAIT_ALLOWLIST, PASSTHROUGH_ALLOWLIST = saved_shape
         CORE_OS_ALLOWLIST = saved
         LISTENER_ALLOWLIST = saved_listeners

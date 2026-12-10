@@ -4,7 +4,9 @@ use super::capability_rules::{Facts, pointer_checkable, rule_tokens, scroll_toke
 use crate::system::display::session_capabilities::SessionCapabilities;
 use crate::tree::RawNode;
 use crate::tree::properties::toolkit_id::ToolkitId;
-use crate::tree::vocabulary::role_numbers::{LIST_ITEM, PAGE_TAB, is_menu_item};
+use crate::tree::vocabulary::role_numbers::{
+    CHECK_BOX, LIST_ITEM, PAGE_TAB, RADIO_BUTTON, carries_checked, is_menu_item,
+};
 use crate::tree::vocabulary::states::{CHECKABLE, SELECTABLE};
 
 pub(crate) fn selection_verbs(
@@ -148,6 +150,56 @@ pub(crate) fn unsupported_entry_activation<T: std::borrow::Borrow<ToolkitId>>(
         && !click_verbs(role).iter().any(|verb| {
             *verb != "activate" && names.iter().any(|name| name.eq_ignore_ascii_case(verb))
         })
+}
+
+/// Whether no advertised action is proven to flip a checked control. A role
+/// that carries a checked state needs a verb that toggles it. A GTK4 check box
+/// or radio button names click-class verbs that run without changing the
+/// state, so only a toggle-class verb proves a route there; other toolkits
+/// answer their own click-class verbs.
+///
+/// `toolkit` is read only for a checked role that names no toggle-class verb.
+pub(crate) fn unproven_toggle_route<T: std::borrow::Borrow<ToolkitId>>(
+    role: Option<u32>,
+    names: &[String],
+    toolkit: impl FnOnce() -> T,
+) -> bool {
+    use crate::actions::call::resolve_verb;
+    use crate::tree::properties::toolkit_trust::{ToolkitKind, kind};
+    const TOGGLE_CLASS: [&str; 4] = ["toggle", "switch", "check", "uncheck"];
+    let Some(role) = role.filter(|role| carries_checked(*role)) else {
+        return false;
+    };
+    let toolkit = kind(toolkit().borrow());
+    if resolve_verb(names, toggle_verbs(None)).is_none() {
+        return !(toolkit != ToolkitKind::Gtk4
+            && resolve_verb(names, click_verbs(Some(role))).is_some());
+    }
+    matches!(role, CHECK_BOX | RADIO_BUTTON)
+        && resolve_verb(names, &TOGGLE_CLASS).is_none()
+        && toolkit == ToolkitKind::Gtk4
+}
+
+/// The verbs a click uses on a checked role. A non-GTK4 toolkit's own click
+/// verb is the person's gesture and runs its handler, so it is preferred. A
+/// GTK4 click-class verb runs without changing the checked state, so GTK4 uses
+/// its toggle verb. A role with no click verb falls back to the toggle verb.
+pub(crate) fn checked_click_verbs<T: std::borrow::Borrow<ToolkitId>>(
+    role: Option<u32>,
+    names: &[String],
+    toolkit: impl FnOnce() -> T,
+) -> &'static [&'static str] {
+    use crate::tree::properties::toolkit_trust::{ToolkitKind, kind};
+    let verbs = click_verbs(role);
+    if role.is_some_and(carries_checked)
+        && let Some(index) = verbs
+            .iter()
+            .position(|verb| names.iter().any(|name| name.eq_ignore_ascii_case(verb)))
+        && kind(toolkit().borrow()) != ToolkitKind::Gtk4
+    {
+        return &verbs[index..=index];
+    }
+    toggle_verbs(None)
 }
 
 /// The action names a dispatch tries for `action`, in order.

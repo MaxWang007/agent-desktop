@@ -3,26 +3,46 @@
 //! or another request. An agent that answered one would grant itself what the
 //! person was asked. A backend is known by the name it owns on the session
 //! bus, so the check reads bus ownership and pids, never an app or window name.
-//! Where the owner of a target cannot be read, the check refuses while any
-//! backend name is owned, because the target cannot be proven not to be a
-//! consent dialog.
+//! A consent dialog is a window of a portal backend process, so where the
+//! owner of a target cannot be read (Wayland, a held X11 grab, an unreadable
+//! client list, a window with no pid), the check refuses while a backend
+//! process shows a frame on the accessibility bus, while a backend that is not
+//! on that bus has a pending request, or while a consent this tool started is
+//! pending. A pending request alone is no dialog: an app's inhibit request
+//! stays pending for as long as it holds the inhibition.
 
 use agent_desktop_core::{AdapterError, Deadline, DeliverySemantics, ErrorCode, Point};
 use serde_json::json;
 
+use crate::system::SharedBus;
 use crate::system::bus::session_bus::SessionBus;
 use crate::system::display::session_capabilities::SessionCapabilities;
+use crate::system::registry::read_registry_query;
+use crate::system::registry::registry_app::AppQuery;
 use crate::system::x11::control::{keyboard_recipient_proven, pointer_ungrabbed};
 use crate::system::x11::stacking::read_client_stack;
 use crate::system::x11::stacking::types::StackingSource;
 use crate::system::x11::{ClientList, DisplayReader, X11Client, X11Read};
 use crate::system::{NAME_HAS_NO_OWNER, owner_process_id, within};
+use crate::tree::vocabulary::states::{SHOWING, StateBits};
+use crate::tree::{AtspiElement, Field, list_children, read_node};
+
+#[path = "consent_focus.rs"]
+mod focus;
+
+#[path = "consent_requests.rs"]
+mod requests;
+
+use focus::focused_app;
+use requests::{
+    has_foreign_pending_request, has_own_pending_request, has_pending_request, request_sender,
+};
+
+#[cfg(test)]
+use requests::{introspection_child_names, introspection_has_children};
 
 const PORTAL_BACKEND_PREFIX: &str = "org.freedesktop.impl.portal.desktop.";
 const PORTAL_FRONTEND: &str = "org.freedesktop.portal.Desktop";
-const PORTAL_REQUEST_PATH: &str = "/org/freedesktop/portal/desktop/request";
-const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
-const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
 const BUS_DAEMON: &str = "org.freedesktop.DBus";
 
 async fn owned_names(connection: &zbus::Connection) -> Result<Vec<String>, zbus::Error> {
@@ -47,90 +67,16 @@ async fn backend_names(connection: &zbus::Connection) -> Result<Vec<String>, zbu
         .collect())
 }
 
-async fn backend_name_of(
-    connection: &zbus::Connection,
-    pid: u32,
-) -> Result<Option<String>, zbus::Error> {
+async fn backend_owners(connection: &zbus::Connection) -> Result<Vec<(String, u32)>, zbus::Error> {
+    let mut owners = Vec::new();
     for name in backend_names(connection).await? {
         match owner_process_id(connection, &name).await {
-            Ok(owner) if owner == pid => return Ok(Some(name)),
-            Ok(_) => {}
+            Ok(owner) => owners.push((name, owner)),
             Err(zbus::Error::MethodError(error, _, _)) if error.as_str() == NAME_HAS_NO_OWNER => {}
             Err(error) => return Err(error),
         }
     }
-    Ok(None)
-}
-
-/// The first portal backend name the bus lists. `ListNames` returns only
-/// names that have an owner, so any name it returns is owned.
-async fn any_backend_name(connection: &zbus::Connection) -> Result<Option<String>, zbus::Error> {
-    Ok(backend_names(connection).await?.into_iter().next())
-}
-
-/// Whether D-Bus introspection XML at a parent path lists any child `<node>`.
-fn introspection_has_children(xml: &str) -> bool {
-    let Some(root_start) = xml.find("<node") else {
-        return false;
-    };
-    let rest = &xml[root_start + 5..];
-    let Some(tag_end) = rest.find('>') else {
-        return false;
-    };
-    if rest[..tag_end].trim_end().ends_with('/') {
-        return false;
-    }
-    let body = &rest[tag_end + 1..];
-    body.contains("<node ")
-        || body.contains("<node	")
-        || body.contains(
-            "<node
-",
-        )
-}
-
-/// Whether `service` currently exports any active request object under
-/// `/org/freedesktop/portal/desktop/request`.
-async fn has_pending_request(
-    connection: &zbus::Connection,
-    service: &str,
-) -> Result<bool, zbus::Error> {
-    match connection
-        .call_method(
-            Some(service),
-            PORTAL_REQUEST_PATH,
-            Some(INTROSPECTABLE),
-            "Introspect",
-            &(),
-        )
-        .await
-    {
-        Ok(reply) => {
-            let xml: String = reply.body().deserialize()?;
-            Ok(introspection_has_children(&xml))
-        }
-        Err(zbus::Error::MethodError(error, _, _))
-            if error.as_str() == NAME_HAS_NO_OWNER || error.as_str() == UNKNOWN_OBJECT =>
-        {
-            Ok(false)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-async fn active_portal_request(
-    connection: &zbus::Connection,
-) -> Result<Option<String>, zbus::Error> {
-    for name in owned_names(connection)
-        .await?
-        .into_iter()
-        .filter(|name| name == PORTAL_FRONTEND || name.starts_with(PORTAL_BACKEND_PREFIX))
-    {
-        if has_pending_request(connection, &name).await? {
-            return Ok(Some(name));
-        }
-    }
-    Ok(None)
+    Ok(owners)
 }
 
 fn unread(error: impl std::fmt::Display) -> AdapterError {
@@ -164,7 +110,7 @@ fn refusal(pid: u32, backend: &str) -> AdapterError {
 fn unproven_refusal(backend: &str) -> AdapterError {
     AdapterError::new(
         ErrorCode::PolicyDenied,
-        "The target window cannot be proven not to be a consent dialog, and a desktop portal backend is running. The person at the desktop answers consent dialogs, so no input was sent",
+        "The target window cannot be proven not to be a consent dialog, and a desktop portal may be showing one. The person at the desktop answers consent dialogs, so no input was sent",
     )
     .with_suggestion(
         "Ask the user to answer any open portal dialog, then retry. No flag lets agent-desktop answer it. Reading the dialog stays allowed",
@@ -182,34 +128,67 @@ fn unproven_refusal(backend: &str) -> AdapterError {
 /// it cannot prove the window is not a consent dialog.
 pub(crate) fn refuse_consent_surface(pid: u32, deadline: Deadline) -> Result<(), AdapterError> {
     let connection = SessionBus::get(deadline).map_err(unread)?;
-    let backend = within(deadline, async {
-        backend_name_of(&connection, pid).await.map_err(unread)
+    let owners = within(deadline, async {
+        backend_owners(&connection).await.map_err(unread)
     })?;
-    match backend {
-        Some(name) => Err(refusal(pid, &name)),
+    match owners.into_iter().find(|(_, owner)| *owner == pid) {
+        Some((name, _)) => Err(refusal(pid, &name)),
         None => Ok(()),
     }
 }
 
-/// Refuses input while any portal dialog backend name is owned on the
-/// session bus (used when an X11 grab or unowned window leaves the recipient
-/// unproven).
-fn refuse_if_portal_active(deadline: Deadline) -> Result<(), AdapterError> {
-    let connection = SessionBus::get(deadline).map_err(unread)?;
-    let backend = within(deadline, async {
-        any_backend_name(&connection).await.map_err(unread)
-    })?;
-    match backend {
-        Some(name) => Err(unproven_refusal(&name)),
-        None => Ok(()),
+/// Whether any frame is SHOWING from the frame states: `Some(true)` for a
+/// showing frame, `Some(false)` when every state was read and none is showing,
+/// `None` when a state was absent or unreadable.
+fn any_frame_showing<'a>(frames: impl IntoIterator<Item = &'a Field<Vec<u32>>>) -> Option<bool> {
+    let mut unknown = false;
+    for states in frames {
+        match states {
+            Field::Present(words) if StateBits::new(words).has(SHOWING) => return Some(true),
+            Field::Present(_) => {}
+            Field::Absent | Field::Failed(_) => unknown = true,
+        }
     }
+    if unknown { None } else { Some(false) }
 }
 
-/// Refuses Wayland input when the portal frontend or any portal dialog backend
-/// has an active request object under `/org/freedesktop/portal/desktop/request`
-/// (or when the bus/service fails to answer). Resident idle backends and
-/// `PermissionStore` do not block delivery.
-fn refuse_if_portal_request_active(deadline: Deadline) -> Result<(), AdapterError> {
+/// Whether process `pid` shows a frame on the accessibility bus: `Some(true)`
+/// when a frame of its application is SHOWING, `Some(false)` when every frame
+/// state was read and none is showing, `None` when it is not there or a frame
+/// state was unreadable.
+fn shows_frame(pid: u32, deadline: Deadline) -> Result<Option<bool>, AdapterError> {
+    let bus = SharedBus::default();
+    let query = AppQuery {
+        pid: Some(pid),
+        select: &|_| true,
+        enrich: false,
+    };
+    let Some(app) = read_registry_query(&bus, &query, deadline)?
+        .apps
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let connection = bus.get(deadline)?;
+    let states = within(deadline, async {
+        let mut states = Vec::new();
+        for (bus_name, path) in list_children(connection.inner(), &app.root).await? {
+            let frame =
+                read_node(connection.inner(), &AtspiElement::new(bus_name, path, pid)).await?;
+            states.push(frame.traits.states);
+        }
+        Ok(states)
+    })?;
+    Ok(any_frame_showing(states.iter()))
+}
+
+/// Refuses input to an unproven recipient while a consent dialog may be up: a
+/// portal backend process shows a frame, a backend that is not on the
+/// accessibility bus has a pending request, a consent this tool started is
+/// pending, or a bus does not answer. An idle backend, `PermissionStore` and an
+/// app's long-lived request such as an inhibit do not block delivery.
+fn refuse_if_consent_may_show(deadline: Deadline) -> Result<(), AdapterError> {
     if crate::system::permissions::grant_token::token_dir()
         .as_deref()
         .is_some_and(|dir| {
@@ -222,13 +201,50 @@ fn refuse_if_portal_request_active(deadline: Deadline) -> Result<(), AdapterErro
         return Err(unproven_refusal(PORTAL_FRONTEND));
     }
     let connection = SessionBus::get(deadline).map_err(unread)?;
-    let active = within(deadline, async {
-        active_portal_request(&connection).await.map_err(unread)
-    })?;
-    match active {
-        Some(name) => Err(unproven_refusal(&name)),
-        None => Ok(()),
+    if let Some(own) = connection.unique_name() {
+        let sender = request_sender(own);
+        let own_pending = within(deadline, async {
+            has_own_pending_request(&connection, PORTAL_FRONTEND, &sender)
+                .await
+                .map_err(unread)
+        })?;
+        if own_pending {
+            return Err(unproven_refusal(PORTAL_FRONTEND));
+        }
     }
+    let any_frontend = within(deadline, async {
+        has_pending_request(&connection, PORTAL_FRONTEND)
+            .await
+            .map_err(unread)
+    })?;
+    if any_frontend {
+        let focused = focused_app(deadline).map_err(|error| unread(error.message))?;
+        let foreign = within(deadline, async {
+            has_foreign_pending_request(&connection, PORTAL_FRONTEND, focused)
+                .await
+                .map_err(unread)
+        })?;
+        if foreign {
+            return Err(unproven_refusal(PORTAL_FRONTEND));
+        }
+    }
+    let owners = within(deadline, async {
+        backend_owners(&connection).await.map_err(unread)
+    })?;
+    for (name, pid) in owners {
+        let shown = match shows_frame(pid, deadline).map_err(|error| unread(error.message))? {
+            Some(shown) => shown,
+            None => within(deadline, async {
+                has_pending_request(&connection, &name)
+                    .await
+                    .map_err(unread)
+            })?,
+        };
+        if shown {
+            return Err(unproven_refusal(&name));
+        }
+    }
+    Ok(())
 }
 
 fn client_list(caps: &SessionCapabilities, deadline: Deadline) -> Option<ClientList> {
@@ -304,61 +320,54 @@ fn placement_at(list: &ClientList, stack: &[u32], point: &Point) -> Placement {
 }
 
 /// Refuses keys for the focused window. Its owner is read on X11 from
-/// `_NET_ACTIVE_WINDOW` and `_NET_WM_PID`. When the owner cannot be proven
-/// (Wayland, an unreadable client list, a window with no pid, no active
-/// window, another client's keyboard grab, or input focus outside the
-/// window), keys are refused while a portal backend name is owned.
+/// `_NET_ACTIVE_WINDOW` and `_NET_WM_PID`, and a window of a portal backend
+/// refuses. When the owner cannot be proven (Wayland, an unreadable client
+/// list, a window with no pid, no active window, a held keyboard grab, or
+/// input focus outside the window), keys are refused while a consent dialog may
+/// be up.
 pub(crate) fn refuse_focused_consent_surface(
     caps: &SessionCapabilities,
     deadline: Deadline,
 ) -> Result<(), AdapterError> {
-    if caps.wayland_desktop() {
-        return refuse_if_portal_request_active(deadline);
-    }
     match focus_of(caps, deadline) {
         Focus::Owner(pid) => refuse_consent_surface(pid, deadline),
-        Focus::Unproven => refuse_if_portal_active(deadline),
+        Focus::Unproven => refuse_if_consent_may_show(deadline),
     }
 }
 
+/// The X11 client list and stacking order when they prove which window is
+/// under a point: every listed client is stacked and the pointer is free.
+fn proven_stack(caps: &SessionCapabilities, deadline: Deadline) -> Option<(ClientList, Vec<u32>)> {
+    let list = client_list(caps, deadline)?;
+    if !pointer_ungrabbed(caps, deadline) {
+        return None;
+    }
+    let stack = read_client_stack(caps, deadline)?;
+    let complete = stack.len() == list.clients.len()
+        && list.clients.iter().all(|client| stack.contains(&client.id));
+    complete.then_some((list, stack))
+}
+
 /// Refuses pointer input at any of `points`. On X11 each point is checked
-/// against the window under it, read from the client list and the stacking
-/// order: a window of a portal backend refuses, a window with no known pid
-/// refuses while a backend name is owned, and a point on no window passes.
-/// When the client list cannot be read (Wayland, or an unreadable X11 list),
-/// or another client holds the pointer, input is refused while a backend name
-/// is owned.
+/// against the window under it: a window of a portal backend refuses, a point
+/// on no window passes, and a window with no known pid refuses while a consent
+/// dialog may be up. When the window under a point cannot be proven (Wayland,
+/// an unreadable or incomplete X11 list, or a held pointer grab), input is
+/// refused while a consent dialog may be up.
 pub(crate) fn refuse_consent_surface_at(
     caps: &SessionCapabilities,
     points: &[&Point],
     deadline: Deadline,
 ) -> Result<(), AdapterError> {
-    if caps.wayland_desktop() {
-        return refuse_if_portal_request_active(deadline);
-    }
-    let Some(list) = client_list(caps, deadline) else {
-        return refuse_if_portal_active(deadline);
-    };
-    if !pointer_ungrabbed(caps, deadline) {
-        return refuse_if_portal_active(deadline);
-    }
-    let Some(stack) = read_client_stack(caps, deadline) else {
-        return refuse_if_portal_active(deadline);
+    let Some((list, stack)) = proven_stack(caps, deadline) else {
+        return refuse_if_consent_may_show(deadline);
     };
     deadline.ensure_remaining()?;
-    if stack.len() != list.clients.len()
-        || list
-            .clients
-            .iter()
-            .any(|client| !stack.contains(&client.id))
-    {
-        return refuse_if_portal_active(deadline);
-    }
     points
         .iter()
         .try_for_each(|point| match placement_at(&list, &stack, point) {
             Placement::Owner(pid) => refuse_consent_surface(pid, deadline),
-            Placement::Unowned => refuse_if_portal_active(deadline),
+            Placement::Unowned => refuse_if_consent_may_show(deadline),
             Placement::Empty => Ok(()),
         })
 }

@@ -62,7 +62,7 @@ fn unsafe_live_states() -> [(LiveCorruption, crate::ErrorCode, &'static str); 6]
         (
             |live| live.available_actions.clear(),
             PolicyDenied,
-            "supported_action (direct semantic delivery is unavailable and physical fallback is denied)",
+            "needs the pointer, which the interaction policy does not allow",
         ),
     ]
 }
@@ -103,12 +103,9 @@ fn nonspatial_semantic_targets_need_live_state_but_not_screen_bounds() {
     }
     let hover = check(live, ActionRequest::headless(Action::Hover)).unwrap_err();
     assert_eq!(hover.code, crate::ErrorCode::PolicyDenied);
-    assert!(
-        hover
-            .message
-            .contains("policy (action requires cursor movement but policy denies it)"),
-        "{}",
-        hover.message
+    assert_eq!(
+        hover.details.as_ref().expect("details")["kind"],
+        "pointer_required"
     );
 }
 

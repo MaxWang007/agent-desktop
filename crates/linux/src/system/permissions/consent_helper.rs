@@ -71,7 +71,7 @@ pub(crate) fn consent<W: EisConnection>(
     if let Outcome::Ended(result) = &outcome {
         let _ = write_result(dir, *result);
     }
-    clear_pending(dir);
+    clear_pending(dir, std::process::id());
     outcome
 }
 

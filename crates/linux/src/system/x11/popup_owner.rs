@@ -1,3 +1,4 @@
+use super::X11Client;
 use super::protocol::PopupWindow;
 use crate::tree::Extents;
 
@@ -5,15 +6,16 @@ use crate::tree::Extents;
 /// owner frame has exactly one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PopupOwner {
-    Client(u32),
+    Client { id: u32, sole_window: bool },
     Unknown,
 }
 
-/// The one popup window that `owner` owns among `matching`, of the `all` that
-/// its process has mapped. A popup is attributed only through an ownership
-/// edge to the owner's client: `WM_TRANSIENT_FOR` where the toolkit sets it.
-/// Where it sets none, or the owner is not known, the popup is attributed only
-/// when it is the process's one popup. Matching geometry alone never attributes.
+/// The one popup window that `owner` owns among `matching`, the popups of its
+/// process that have the wanted geometry. With a `WM_TRANSIENT_FOR` edge, the
+/// popup is attributed only when the edge names the owner's client. With no
+/// edge, it is attributed only when the owner's process has one managed window,
+/// so size never crosses windows; an unknown owner is attributed only when the
+/// process has one popup. Two or more matches are never attributed.
 pub(crate) fn owned_popup(
     matching: &[PopupWindow],
     all: usize,
@@ -23,8 +25,33 @@ pub(crate) fn owned_popup(
         return None;
     };
     match (owner, only.transient_for) {
-        (PopupOwner::Client(client), Some(edge)) => (edge == client).then_some(*only),
-        (PopupOwner::Client(_), None) | (PopupOwner::Unknown, _) => (all == 1).then_some(*only),
+        (PopupOwner::Client { id, .. }, Some(edge)) => (edge == id).then_some(*only),
+        (
+            PopupOwner::Client {
+                sole_window: true, ..
+            },
+            None,
+        ) => Some(*only),
+        (
+            PopupOwner::Client {
+                sole_window: false, ..
+            },
+            None,
+        ) => None,
+        (PopupOwner::Unknown, None) => (all == 1).then_some(*only),
+        (PopupOwner::Unknown, Some(_)) => None,
+    }
+}
+
+pub(crate) fn owner_of(client: u32, clients: &[X11Client], pid: u32) -> PopupOwner {
+    let sole_window = clients
+        .iter()
+        .filter(|listed| listed.pid == Some(pid))
+        .count()
+        == 1;
+    PopupOwner::Client {
+        id: client,
+        sole_window,
     }
 }
 
@@ -63,7 +90,8 @@ pub(super) fn matching_popup(
 
 /// Whether the popup `owner` owns is drawn at a device scale other than the
 /// toolkit's logical one: no popup of `size` exists, but the one popup the
-/// owner owns fits `size` at another quarter step. Its place on the display
+/// owner owns fits `size` at another quarter step. Without an ownership edge
+/// the popup is the owner's only when it is the process's one popup. Its place on the display
 /// cannot be told from the logical size, so a pointer is not aimed at it.
 pub(crate) fn scaled_popup(popups: &[PopupWindow], size: (i32, i32), owner: PopupOwner) -> bool {
     let logical = crate::tree::Extents {
@@ -74,7 +102,10 @@ pub(crate) fn scaled_popup(popups: &[PopupWindow], size: (i32, i32), owner: Popu
     };
     let mut owned = popups
         .iter()
-        .filter(|popup| owned_popup(std::slice::from_ref(popup), popups.len(), owner).is_some());
+        .filter(|popup| match (owner, popup.transient_for) {
+            (PopupOwner::Client { id, .. }, Some(edge)) => edge == id,
+            _ => popups.len() == 1,
+        });
     let (Some(only), None) = (owned.next(), owned.next()) else {
         return false;
     };

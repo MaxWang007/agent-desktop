@@ -1,7 +1,7 @@
 ---
 title: Errors and recovery
 navTitle: Errors and recovery
-description: The error object, all 18 error codes, delivery and retry dispositions, recovery strategies, and when it is safe to retry.
+description: The error object, all 19 error codes, delivery and retry dispositions, recovery strategies, and when it is safe to retry.
 ---
 
 A failed command prints an envelope with `ok: false` and exits `1` (or `2` for a parse error). Branch on `error.code` and `error.disposition`, never on `message` or `suggestion`, whose wording can change. Before you retry or substitute an action, read `error.disposition.retry`.
@@ -32,7 +32,7 @@ A failed command prints an envelope with `ok: false` and exits `1` (or `2` for a
     <tr><th>Field</th><th>Present</th><th>Meaning</th></tr>
   </thead>
   <tbody>
-    <tr><td><code>code</code></td><td>always</td><td>One of the 18 codes below.</td></tr>
+    <tr><td><code>code</code></td><td>always</td><td>One of the 19 codes below.</td></tr>
     <tr><td><code>message</code></td><td>always</td><td>Human-readable text. Not a stable interface.</td></tr>
     <tr><td><code>disposition</code></td><td>always</td><td>What the failure says about delivery and retry. See <a href="#disposition">Disposition</a>.</td></tr>
     <tr><td><code>suggestion</code></td><td>when set</td><td>A hint for a person or an agent. Check any command it names before you run it.</td></tr>
@@ -53,6 +53,7 @@ A failed command prints an envelope with `ok: false` and exits `1` (or `2` for a
     <tr><td><code>ELEMENT_NOT_FOUND</code></td><td>No element matched the ref or query, or a requested surface is absent.</td><td>Read <code>details.kind</code> and <code>details.surface</code>. For an absent menu, open the menu first; otherwise check the UI before refreshing a ref.</td></tr>
     <tr><td><code>APP_NOT_FOUND</code></td><td>No matching application process exists.</td><td>Check the name with <code>list-apps</code>. Run <code>launch</code> if it is not running.</td></tr>
     <tr><td><code>ACTION_FAILED</code></td><td>The action was rejected or blocked, or its observed result contradicted the request.</td><td>Read <code>details</code> and <code>disposition.retry</code>. It never carries <code>recovery</code>.</td></tr>
+    <tr><td><code>TEXT_DROPPED</code></td><td>Typed text stopped short after a chunk lost characters that one tail retype could not recover.</td><td>Read the field and retype only the missing text. Partial text may have landed, so do not repeat the whole command.</td></tr>
     <tr><td><code>ACTION_NOT_SUPPORTED</code></td><td>The target, or this platform for this input, does not expose the requested action.</td><td>Use a different command or element. Repeating it fails the same way.</td></tr>
     <tr><td><code>STALE_REF</code></td><td>The ref no longer matches a live element.</td><td>Take a fresh snapshot and use the new ref. See <a href="/desktop/snapshots-and-refs">Snapshots and refs</a>.</td></tr>
     <tr><td><code>AMBIGUOUS_TARGET</code></td><td>Several live elements, windows, or app instances match, or the ref was not unique when it was captured, and the command refuses to guess.</td><td>Take a fresh snapshot. When the matches are different elements, narrow the target with <code>find</code>, <code>--root</code>, or <code>--window-id</code>; off macOS, identical twins have no ref path. It never carries <code>recovery</code>.</td></tr>

@@ -57,8 +57,10 @@ mod imp {
             Action::SetFocus => focus_element(element, &request, deadline),
             Action::ScrollTo => execute_scroll_to(handle, request.policy, lease),
             Action::TypeText(text) => {
-                let steps = type_text_steps(element, text, request.policy, deadline)?;
-                Ok(ActionResult::from_execution(&request.action, steps))
+                let execution =
+                    type_text_steps(element, text, request.policy, request.typing_mode, deadline)?;
+                let result = ActionResult::from_execution(&request.action, execution.steps);
+                execution.typing.apply(result)
             }
             Action::PressKey(combo) => {
                 let steps = press_key_element_steps(element, combo, request.policy, deadline)?;

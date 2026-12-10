@@ -7,7 +7,7 @@ use agent_desktop_core::{
 };
 
 use super::introspection_has_children;
-use super::tests::{BACKEND, dialog, own_backend_name, refused};
+use super::tests::{BACKEND, dialog, idle_backend, own_backend_name, refused};
 
 struct ActivePortalRequest;
 
@@ -16,7 +16,9 @@ impl ActivePortalRequest {
     fn close(&self) {}
 }
 
-fn own_active_portal_request(seam: &AtspiSeam) -> (zbus::Connection, Vec<(String, String)>) {
+pub(super) fn own_active_portal_request(
+    seam: &AtspiSeam,
+) -> (zbus::Connection, Vec<(String, String)>) {
     let owner = zbus::block_on(
         zbus::connection::Builder::address(seam.session_address())
             .expect("the session address parses")
@@ -38,7 +40,9 @@ struct IdlePortalBackend;
 #[zbus::interface(name = "org.freedesktop.impl.portal.RemoteDesktop")]
 impl IdlePortalBackend {}
 
-fn own_idle_backend_and_store(seam: &AtspiSeam) -> (zbus::Connection, Vec<(String, String)>) {
+pub(super) fn own_idle_backend_and_store(
+    seam: &AtspiSeam,
+) -> (zbus::Connection, Vec<(String, String)>) {
     let owner = zbus::block_on(
         zbus::connection::Builder::address(seam.session_address())
             .expect("the session address parses")
@@ -273,6 +277,24 @@ fn idle_portal_backend_and_permission_store_do_not_block_wayland_input() {
                 .expect("idle backend and PermissionStore allow Wayland keyboard input");
             refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
                 .expect("idle backend and PermissionStore allow Wayland pointer input");
+        },
+    );
+}
+
+#[test]
+fn wayland_input_passes_while_a_registered_backend_holds_a_request_without_a_window() {
+    drive(
+        &format!(
+            "{TEST}wayland_input_passes_while_a_registered_backend_holds_a_request_without_a_window"
+        ),
+        &[idle_backend()],
+        own_active_portal_request,
+        |scene: &Scene| {
+            let caps = wayland();
+            refuse_focused_consent_surface(&caps, scene.deadline())
+                .expect("an app's long-lived request with no backend window allows keys");
+            refuse_consent_surface_at(&caps, &[&ON_DIALOG], scene.deadline())
+                .expect("an app's long-lived request with no backend window allows pointers");
         },
     );
 }

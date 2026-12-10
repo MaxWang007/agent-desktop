@@ -24,6 +24,8 @@ use crate::{
     context::CommandContext,
 };
 
+pub(crate) use crate::typing::keystroke_units;
+
 pub(crate) fn execute(
     args: TypeArgs,
     interval_ms: u64,
@@ -47,7 +49,9 @@ pub(crate) fn execute(
     let mut burst: Option<Burst> = None;
     for (index, unit) in units.iter().enumerate() {
         let slot = clock.wait();
-        let request = context.request_base(Action::TypeText(unit.clone()));
+        let request = context
+            .request_base(Action::TypeText(unit.clone()))
+            .with_typing_mode(crate::actions::TypingMode::FixedIntervalUnit);
         let mut landed = None;
         let delivered = match &burst {
             Some(burst) => deliver(adapter, burst, request, budget(unit)).map(|_| {
@@ -193,40 +197,6 @@ fn confirm_target(
         crate::actionability::StabilityExpectation::permissive(burst.entry.geometry.bounds_hash),
     )?;
     Ok(())
-}
-
-/// Splits text into the units one keystroke produces: a character together
-/// with the combining marks, variation selectors, emoji modifiers and
-/// zero-width-joined characters that render with it, and CR LF as one unit.
-pub(crate) fn keystroke_units(text: &str) -> Vec<String> {
-    let mut units: Vec<String> = Vec::new();
-    let mut joining = false;
-    for character in text.chars() {
-        let attaches = joining
-            || extends_previous(character)
-            || (character == '\n' && units.last().is_some_and(|unit| unit == "\r"));
-        match units.last_mut() {
-            Some(unit) if attaches => unit.push(character),
-            _ => units.push(character.to_string()),
-        }
-        joining = character == '\u{200D}';
-    }
-    units
-}
-
-fn extends_previous(character: char) -> bool {
-    matches!(
-        u32::from(character),
-        0x0300..=0x036F
-            | 0x1AB0..=0x1AFF
-            | 0x1DC0..=0x1DFF
-            | 0x20D0..=0x20FF
-            | 0xFE00..=0xFE0F
-            | 0xFE20..=0xFE2F
-            | 0x200D
-            | 0x1F3FB..=0x1F3FF
-            | 0xE0020..=0xE007F
-    )
 }
 
 fn after_partial_delivery(error: AppError, typed: usize, total: usize) -> AppError {

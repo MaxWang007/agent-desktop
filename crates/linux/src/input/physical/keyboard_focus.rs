@@ -307,7 +307,7 @@ pub(crate) fn is_editable(
 /// places the caret and takes the focus a pointer takes. Only a live focused
 /// read proves either; a click is never aimed at an element that is not an
 /// editable field, because it would press it.
-pub(in crate::input) fn prepare(
+pub(crate) fn prepare(
     world: &LiveWorld<'_>,
     element: &AtspiElement,
     policy: InteractionPolicy,

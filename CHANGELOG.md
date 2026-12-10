@@ -1,5 +1,109 @@
 # Changelog
 
+## [1.4.1](https://github.com/vercel-labs/agent-desktop/compare/v1.4.0...v1.4.1) (2026-12-09)
+
+### New Features
+
+* **Echo-paced typing** makes `type` read the field back after each chunk and report `details.typing` (`chunks`, `confirmed_units`, `echo`, `p50_echo_ms`). A chunk that leaves an observed prefix with a collapsed caret retypes the unmatched tail once; text still missing after that fails with `TEXT_DROPPED` and `delivered_unverified`. Works on macOS, Windows, and Linux over X11, Wayland, and AT-SPI; `--interval-ms` keeps fixed pacing and omits `details.typing`. ([#854](https://github.com/vercel-labs/agent-desktop/pull/854), [#855](https://github.com/vercel-labs/agent-desktop/pull/855), [#856](https://github.com/vercel-labs/agent-desktop/pull/856), [#857](https://github.com/vercel-labs/agent-desktop/pull/857), [#858](https://github.com/vercel-labs/agent-desktop/pull/858), [#859](https://github.com/vercel-labs/agent-desktop/pull/859))
+* **Native Wayland input on Linux** sends headed keyboard and pointer input through a compositor's virtual-keyboard and virtual-pointer protocols, GNOME Mutter's RemoteDesktop service, or an EIS connection inside a desktop-portal RemoteDesktop grant. `permissions --request` starts the portal consent helper and keeps the restore token when the grant allows it. ([#846](https://github.com/vercel-labs/agent-desktop/pull/846), [#847](https://github.com/vercel-labs/agent-desktop/pull/847), [#850](https://github.com/vercel-labs/agent-desktop/pull/850))
+* **Wayland windows, capture, and clipboard** list windows through the foreign-toplevel protocols, capture an output through the screen-copy protocols with a portal fallback, and keep clipboard content after the command exits through data-control. Window control stays refused where no authoritative join exists. ([#848](https://github.com/vercel-labs/agent-desktop/pull/848))
+* **Linux session status** reports the display kind and the available pointer, keyboard, window-control, capture, and clipboard routes, so a caller can see what a session offers before a command is refused. ([#841](https://github.com/vercel-labs/agent-desktop/pull/841))
+* **Linux displays and X11 caret** list displays through `wl_output` and `xdg_output` when Mutter DisplayConfig is absent, and draw the typing caret from one per-display X11 overlay that survives the command that started it. ([#812](https://github.com/vercel-labs/agent-desktop/pull/812))
+* **Headless window-relative clicks** add `mouse-click --window-id <id> --window-xy X,Y`, which clicks a point inside a window without moving the pointer or raising the window on macOS, Windows, and Linux. `press` and `mouse-click --modifiers` accept side-specific keys such as `lcmd`, `rctrl`, and `rshift`, and macOS `select` matches unnamed rows by text with verified readback. ([#813](https://github.com/vercel-labs/agent-desktop/pull/813))
+* **Headless typing on Windows** inserts text into native edits or writes an empty writable value without taking focus, then verifies the result by reading it back. ([#804](https://github.com/vercel-labs/agent-desktop/pull/804))
+* **Scoped instance commands** let `wait`, `list-surfaces`, and `close-app` take `--window-id` to target one copy of an app, and give `get` and `is` a `--timeout-ms` deadline. ([#767](https://github.com/vercel-labs/agent-desktop/pull/767))
+* **macOS system surfaces** add `snapshot --surface notification-center` and `open-system-surface --surface notification-center` (a closed center needs `--headed`), discover status-bar menus and panels, and keep full menubar snapshots complete when a synthetic leaf read fails. ([#815](https://github.com/vercel-labs/agent-desktop/pull/815))
+
+### Improvements
+
+* **Faster macOS observation** skips the renderer activation wait for complete native trees, stops a bounded `find` once its matches are read, retries failed AX array reads, and reads only visible table rows while clipping scroll areas on axes that scroll. ([#768](https://github.com/vercel-labs/agent-desktop/pull/768), [#778](https://github.com/vercel-labs/agent-desktop/pull/778), [#801](https://github.com/vercel-labs/agent-desktop/pull/801))
+* **More reliable refs** identify list rows by name instead of a position id, record a table cell's text and refuse a ref when another cell moved into its address, let `scroll-to` run without stable bounds, and resolve Linux refs without a display. ([#761](https://github.com/vercel-labs/agent-desktop/pull/761), [#762](https://github.com/vercel-labs/agent-desktop/pull/762), [#763](https://github.com/vercel-labs/agent-desktop/pull/763), [#842](https://github.com/vercel-labs/agent-desktop/pull/842))
+* **Truthful delivery and recovery** report `delivered_verified` only when an effect was proven and `delivered_unverified` when it landed without proof, report `write_ignored` when a Linux write's readback does not change, and refuse a headless pointer-only request by policy before the position check. ([#770](https://github.com/vercel-labs/agent-desktop/pull/770), [#771](https://github.com/vercel-labs/agent-desktop/pull/771), [#773](https://github.com/vercel-labs/agent-desktop/pull/773), [#845](https://github.com/vercel-labs/agent-desktop/pull/845), [#871](https://github.com/vercel-labs/agent-desktop/pull/871))
+* **Wait validation** parses the mode and its owned options once before any permission report in the CLI and batch, skips the accessibility check for plain duration waits, and marks post-baseline event timeouts non-retryable with baseline advice. ([#811](https://github.com/vercel-labs/agent-desktop/pull/811))
+* **Linux adapter** bounds its process groups and forwards TERM and INT, centralizes the session capability record, reads X11 through one fresh surface record, and records held input before writing. Scaled X11 applications now click at the right point. ([#839](https://github.com/vercel-labs/agent-desktop/pull/839), [#840](https://github.com/vercel-labs/agent-desktop/pull/840), [#843](https://github.com/vercel-labs/agent-desktop/pull/843), [#844](https://github.com/vercel-labs/agent-desktop/pull/844))
+* **macOS resolution and lifecycle** resolves apps by process and localized name, targets an explicit window ID directly, refuses launch inputs a running app cannot accept, reports clamped moves, reaches off-Space windows by exact number, uses the active keyboard layout, preflights Automation consent, recognizes roleless popups, and verifies the cursor overlay renderer's lifecycle. ([#783](https://github.com/vercel-labs/agent-desktop/pull/783), [#785](https://github.com/vercel-labs/agent-desktop/pull/785), [#789](https://github.com/vercel-labs/agent-desktop/pull/789), [#800](https://github.com/vercel-labs/agent-desktop/pull/800), [#802](https://github.com/vercel-labs/agent-desktop/pull/802))
+* **Windows coverage** reads complete process tables, resolves App Paths and packaged AUMIDs, reports `dialog_pending` for unreadable close dialogs, walks trees to depth 128, exposes `TextPattern` and disclosure controls, reads radio state and blank slider values, selects far virtualized rows, commits native combo list clicks, keeps an edit control's modified flag, and restores focus to child-process windows. ([#765](https://github.com/vercel-labs/agent-desktop/pull/765), [#766](https://github.com/vercel-labs/agent-desktop/pull/766), [#772](https://github.com/vercel-labs/agent-desktop/pull/772), [#786](https://github.com/vercel-labs/agent-desktop/pull/786), [#787](https://github.com/vercel-labs/agent-desktop/pull/787))
+* **Security and state** move the interaction lock to a per-user directory, handle deleted snapshots in `status`, return `TREE_TOO_LARGE` for oversized ref maps, re-read session manifests under the refstore lock, redact credential-shaped trace keys, validate state-root and lock-directory ownership, mark minimized descendants `offscreen`, and adopt and clean up MCP sessions. ([#590](https://github.com/vercel-labs/agent-desktop/pull/590), [#780](https://github.com/vercel-labs/agent-desktop/pull/780), [#788](https://github.com/vercel-labs/agent-desktop/pull/788))
+* **Release workflow** publishes authored changelog notes instead of generated notes, waits for CI and Supply Chain on the exact source commit, gates the docs changelog at the release version, and publishes legacy tags without contributor credits. ([#570](https://github.com/vercel-labs/agent-desktop/pull/570), [#571](https://github.com/vercel-labs/agent-desktop/pull/571), [#807](https://github.com/vercel-labs/agent-desktop/pull/807), [#809](https://github.com/vercel-labs/agent-desktop/pull/809))
+* **Installation** generates relocatable Windows npm shims that forward signals, links the MSVC runtime statically, and resolves symlinked Homebrew helper directories. ([#782](https://github.com/vercel-labs/agent-desktop/pull/782))
+* **Verification** adds agent-doc drift tests, a policy lane separation gate, one consolidated Rust source check, folds the on-display check into point resolution, reads the Linux E2E main menu from a showing menu item, and fixes subprocess stdout interleaving and file-lock start races. ([#777](https://github.com/vercel-labs/agent-desktop/pull/777), [#805](https://github.com/vercel-labs/agent-desktop/pull/805), [#808](https://github.com/vercel-labs/agent-desktop/pull/808), [#816](https://github.com/vercel-labs/agent-desktop/pull/816), [#818](https://github.com/vercel-labs/agent-desktop/pull/818), [#864](https://github.com/vercel-labs/agent-desktop/pull/864), [#873](https://github.com/vercel-labs/agent-desktop/pull/873))
+
+### Bug Fixes
+
+* On macOS, report the size a clamped resize held instead of timing out, refuse window operations a window's style does not offer, raise a running instance for `launch --activate`, check viewport centers after `scroll-to`, fall back from dead element tokens to capture proofs, read chosen segments as selected, drop off-screen pseudo-windows from the window list, and skip text-field confirm during row activation. ([#764](https://github.com/vercel-labs/agent-desktop/pull/764), [#774](https://github.com/vercel-labs/agent-desktop/pull/774))
+* On Linux, make modal popovers act on their items, match X11 clients by process and frame, keep shell reads on showing subtrees, preserve toggle states on checkable cells, prove Qt hit tests from the screen rect, run AT-SPI probes on silent connections, settle X11 keys, bound action reads, scale HiDPI geometry, crop mixed-scale Wayland captures, detect Xwayland, and return `INTERNAL` for a lost bus without respawning it. ([#769](https://github.com/vercel-labs/agent-desktop/pull/769), [#775](https://github.com/vercel-labs/agent-desktop/pull/775), [#781](https://github.com/vercel-labs/agent-desktop/pull/781), [#784](https://github.com/vercel-labs/agent-desktop/pull/784), [#790](https://github.com/vercel-labs/agent-desktop/pull/790))
+* On Linux, read a stale active window as no focused window, refuse unproven input only while a consent dialog may show, place a GTK3 menu target in its own popup, attribute a popup by size among its process's popups, let a key reach an already-active Wayland window, require a proven toggle before a check box click reports delivery, and poll `--wait-for` until a menu opens. ([#865](https://github.com/vercel-labs/agent-desktop/pull/865), [#866](https://github.com/vercel-labs/agent-desktop/pull/866), [#867](https://github.com/vercel-labs/agent-desktop/pull/867), [#868](https://github.com/vercel-labs/agent-desktop/pull/868), [#869](https://github.com/vercel-labs/agent-desktop/pull/869), [#870](https://github.com/vercel-labs/agent-desktop/pull/870), [#872](https://github.com/vercel-labs/agent-desktop/pull/872))
+* Accept `APP` or `--app`, expose collapsed state, fold accents and soft hyphens, keep the resolved target through a type burst, and survive a closed diagnostic pipe. ([#803](https://github.com/vercel-labs/agent-desktop/pull/803))
+
+### Documentation
+
+* Document MCP, the headless focus policy, macOS notifications, batch shapes, `launch --timeout 0`, `close-app --force`, and the known Qt toggle limits in the docs, skills, and CLI help. ([#776](https://github.com/vercel-labs/agent-desktop/pull/776))
+* Document echo-paced typing, `details.typing`, and `TEXT_DROPPED` recovery. ([#860](https://github.com/vercel-labs/agent-desktop/pull/860))
+* State the Apache-2.0 license, add the comparison guide at `/desktop/guides/choosing-an-approach`, restore the `/desktop.md` route, and add `SoftwareApplication` JSON-LD. ([#853](https://github.com/vercel-labs/agent-desktop/pull/853))
+* Name macOS logical points and Windows and Linux pixels in `resize-window` help and command docs. ([#875](https://github.com/vercel-labs/agent-desktop/pull/875))
+
+
+### Contributors
+
+- @0xdaniell
+- @0xvectr
+- @1AbdullahButt
+- @2023Anita
+- @acantrell0523
+- @adity982
+- @AJ-505
+- @Akshat-xe
+- @Alfridus1
+- @argszero
+- @betoxf
+- @Bl0ck154
+- @Bortlesboat
+- @CassianK
+- @catPaw-s
+- @dacheng-lu
+- @damob-byun
+- @DW-MAX-YI
+- @Ethereal49
+- @georgegiosue
+- @gshost1
+- @GuoSihan0320
+- @harshvgaj-sudo
+- @Igorpollo
+- @jaskarov
+- @joelfuller2016
+- @JohanSardar
+- @Julian-Schaefer
+- @jun-uen0
+- @kaiyue-ai
+- @KamaruSama
+- @katesaikishore
+- @KunjShah95
+- @lahfir
+- @LaplaceYoung
+- @ledhcg
+- @leesunghyun
+- @LydiaTools
+- @marvtub
+- @Mola-maker
+- @monkey-sking
+- @narmi924
+- @nidhi-singh02
+- @ok
+- @piercekearns
+- @pqminh27
+- @princejain756
+- @Railly
+- @rudycelekli
+- @saariuslystoned
+- @sakthiveltofficial
+- @sgmheyhey
+- @SrkianFardin25
+- @sungyongcho
+- @Sunil56224972
+- @washedbeast
+- @wrsfmss
+- @ZERLB
+
 ## [1.4.0](https://github.com/vercel-labs/agent-desktop/compare/v1.3.1...v1.4.0) (2026-11-29)
 
 ### ⚠ BREAKING CHANGES

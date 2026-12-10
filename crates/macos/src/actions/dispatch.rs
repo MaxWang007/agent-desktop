@@ -108,12 +108,12 @@ mod imp {
                 if !request.policy.is_headed() {
                     crate::actions::chain::chain_value_write::refuse_file_name_field(el, deadline)?;
                 }
-                steps.push(crate::actions::type_text::execute_type(
+                return crate::actions::type_text::execute_type(
                     el,
                     text.as_str(),
-                    request.policy,
+                    request,
                     deadline,
-                )?);
+                );
             }
 
             Action::PressKey(combo) => {

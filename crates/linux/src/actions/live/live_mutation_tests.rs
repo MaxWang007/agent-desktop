@@ -204,7 +204,7 @@ fn install(bus: &SharedBus, state: &Shared, read_only: bool) -> String {
 }
 
 #[test]
-#[ignore = "private AT-SPI fixture; run through scripts/private-session.sh --wm"]
+#[ignore = "private AT-SPI fixture; run through tests/e2e-linux/session/private-session.sh --wm"]
 fn numeric_read_only_is_refused_before_set_without_requiring_editable() {
     for read_only in [true, false] {
         let bus = SharedBus::default();
@@ -239,7 +239,7 @@ fn numeric_read_only_is_refused_before_set_without_requiring_editable() {
 }
 
 #[test]
-#[ignore = "private AT-SPI fixture; run through scripts/private-session.sh --wm"]
+#[ignore = "private AT-SPI fixture; run through tests/e2e-linux/session/private-session.sh --wm"]
 fn a_selection_failure_after_clear_is_returned_with_partial_delivery() {
     for replacement in ["denied", "absent", "stale", "done"] {
         let bus = SharedBus::default();
@@ -297,7 +297,7 @@ impl ScrollComponent {
 }
 
 #[test]
-#[ignore = "private AT-SPI fixture; run through scripts/private-session.sh --wm"]
+#[ignore = "private AT-SPI fixture; run through tests/e2e-linux/session/private-session.sh --wm"]
 fn scroll_to_only_falls_through_for_a_proven_absent_affordance() {
     for (mode, expected) in [
         (

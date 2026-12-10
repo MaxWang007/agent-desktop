@@ -1,9 +1,12 @@
+pub(crate) mod adapter;
 pub(crate) mod chain;
 pub(crate) mod click;
 pub(crate) mod click_container;
 pub(crate) mod click_disclosure;
 pub(crate) mod disclosure;
 pub(crate) mod dispatch;
+#[cfg(target_os = "windows")]
+pub(crate) mod echo_typing;
 pub(crate) mod edit_replace;
 pub(crate) mod envelope_parity;
 pub(crate) mod focus;

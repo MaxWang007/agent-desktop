@@ -4,7 +4,8 @@ tags: computer-use, desktop-automation, accessibility, ai-agent, gui-automation,
 requirements:
   - agent-desktop
 description: >
-  Operate desktop apps on macOS, Windows, and Linux through native accessibility trees with agent-desktop. Use for desktop GUI tasks: observe controls, click,
+  Operate desktop apps on macOS, Windows, and Linux through native accessibility
+  trees with agent-desktop. Use for desktop GUI tasks: observe controls, click,
   edit fields, navigate menus, manage windows, launch apps, or read notifications.
 ---
 
@@ -87,11 +88,12 @@ Request `--cdp` only for the step that needs it. `close-app` ends the exposure. 
   A timed-out event `wait` that took a baseline has no recovery hint (`details.retryable: false`): the event may predate its baseline, so a retry repeats the miss; check state with `wait --window`, `wait --surface` or `list-windows`, or put the action in the batch. `wait <ms>` needs no permission; `wait` options of another mode return `INVALID_ARGS`.
 - When the target app exits or never registers during a `wait`, the wait ends with `TIMEOUT` and `details.last_error.code: APP_NOT_FOUND`; check that field before you retry.
 - Several windows or copies of one app make `wait --text|--surface|--menu`, `list-surfaces` and `close-app` return `AMBIGUOUS_TARGET`; repeat with `--window-id <id>` from `list-windows`. `get` and `is` take `--timeout-ms`.
-- Targeting: use `find` when the role or name is known; explore a large window with
-  a skeleton snapshot and a `--root` drill.
+- Targeting: use `find` when the role or name is known; explore a large window with a skeleton snapshot and a `--root` drill.
 - Tables: a table node reports `row_count` and `column_count` when the platform reports them (macOS: when the app answers `AXRowCount`); a skeleton keeps it as one node, so drill it with `--root`. `set-value` on a cell that lists `SetValue` writes the cell; read it again to verify. The platform skill says how cells are addressed. A cell ref records the cell's text, so it returns `STALE_REF` once that text changes, your own write included, and after rows move; find the cell again.
+- Typing: `type` echo-paces by default and reports `details.typing` (`chunks`, `confirmed_units`, `echo`, `p50_echo_ms`). `contradicted` stops without retyping; `dropped` fails with `TEXT_DROPPED` (`delivered_unverified`) and the confirmed UTF-16 length to resume after; `unavailable` means unreadable or one-shot without echo. `--interval-ms` skips echo pacing.
 - MCP: `agent-desktop mcp` serves every command as an MCP tool over stdio, named `desktop_<command>`. Global flags given to `mcp`, such as `--session`, apply to every call, and a session that `desktop_session_start` creates is the one later calls use until `desktop_session_end`; do not start `mcp --headed` unless the user asked for headed mode.
 - Window and scroll control: `focus-window` returns `POLICY_DENIED` headless on every platform, before anything is sent; `minimize`, `maximize`, `restore`, `resize-window`, `move-window`, `scroll` and `scroll-to` follow the platform skill's headless refusals. Use `--headed focus-window` only when the user asks for a visible focus change.
+- Window sizes: `resize-window --width` and `--height` are points on macOS and pixels on Windows and Linux. A verified report names the unit in `details.units`: `points`, `px`, or `pixels`.
 - Parallel tasks: create a session per task with `session start` (the `session` command) and pass `--session` or `AGENT_DESKTOP_SESSION` to every command. Each agent uses refs from its own snapshots. Agents that share one session share its snapshot store, which keeps at most the newest 128 snapshots, so one agent that snapshots in a loop evicts the refs of the others (`SNAPSHOT_NOT_FOUND`). Give every agent its own session.
 - Concurrency: read-only observations of independent targets can run in parallel; actions take turns under the interaction lease. The caller must serialize multi-step edits to the same window because the lease does not make a workflow atomic.
 - Visible cursors: `session start --cursor` enables the overlay on macOS, Windows,
@@ -103,7 +105,6 @@ Request `--cdp` only for the step that needs it. `close-app` ends the exposure. 
 - Launch takes `--arg <value>` (repeatable; `--arg=-x` for a leading `-`), `--env KEY=VALUE` (no repeated key) and `--cwd <dir>`.
   `wait --window <title>` needs part of the title; with none, put `wait --event window-opened --app "<app>"` after the opener in one batch.
   `wait --element <ref> --predicate actionable` judges a click; for a text field add `--action type`, `set-value` or `clear`, or it returns `POLICY_DENIED`.
-- `resize-window` `--width` and `--height` are points on macOS and pixels on Windows and Linux. A verified report names that unit in `details.units`: `points`, `px`, or `pixels`.
 - `--stdin` keeps a trailing newline in the value. Send exact text with `printf '%s' "<text>"`; PowerShell appends a line ending to piped strings.
 - Saving into a folder: a Save panel's name field is for a file name (macOS shows `/` as `:`); a GTK panel on Linux also accepts a full path and writes there. Pick the folder with the
   Where pop-up, which needs headed mode, so ask first. Check the file on disk. `--trace PATH` needs a private file you own,

@@ -7,6 +7,7 @@ pub(crate) mod ax_value;
 pub(crate) mod bounded_string;
 pub(crate) mod capabilities;
 pub(crate) mod cf_type;
+pub(crate) mod echo_readback;
 pub(crate) mod element;
 pub(crate) mod empty_text;
 pub(crate) mod grid_position;

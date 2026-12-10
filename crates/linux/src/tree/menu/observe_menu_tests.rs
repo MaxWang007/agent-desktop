@@ -22,6 +22,12 @@ fn a_closed_menu_is_not_found_and_never_an_empty_tree() {
 }
 
 #[test]
+fn a_closed_menu_is_a_confirmed_surface_absence_for_the_wait() {
+    let error = outermost(Vec::new()).map(|_| ()).expect_err("no popup");
+    assert!(error.is_confirmed_surface_absence(agent_desktop_core::SnapshotSurface::Menu));
+}
+
+#[test]
 fn the_outermost_popup_is_the_one_observed() {
     let chosen = outermost(vec![popup("/outer"), popup("/inner")]).expect("a popup");
     assert_eq!(chosen.root.path(), "/outer");

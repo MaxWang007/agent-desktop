@@ -3,6 +3,7 @@ pub(crate) mod desktop_error;
 pub(crate) mod edge_plan;
 pub(crate) mod edge_report;
 pub(crate) mod edge_send;
+pub(crate) mod edge_stream;
 pub(crate) mod eis;
 pub(crate) mod eis_keymap;
 pub(crate) mod eis_link;

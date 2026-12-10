@@ -28,13 +28,58 @@ fn a_pending_record_counts_only_for_a_live_process_inside_its_bound() {
     write_pending(&dir, std::process::id(), now + 60_000).unwrap();
     assert!(pending_alive(&dir, now));
     assert!(!pending_alive(&dir, now + 61_000));
-    clear_pending(&dir);
+    clear_pending(&dir, std::process::id());
     assert!(!pending_alive(&dir, now));
     let mut gone = std::process::Command::new("true").spawn().unwrap();
     let dead = gone.id();
     gone.wait().unwrap();
     write_pending(&dir, dead, now + 60_000).unwrap();
     assert!(!pending_alive(&dir, now));
+}
+
+#[test]
+fn a_clear_from_another_process_leaves_the_record() {
+    let dir = scratch("pid-clear");
+    let now = now_ms();
+    let pid = std::process::id();
+    write_pending(&dir, pid, now + 60_000).unwrap();
+    clear_pending(&dir, pid.wrapping_add(1));
+    assert!(pending_alive(&dir, now));
+    clear_pending(&dir, pid);
+    assert!(!pending_alive(&dir, now));
+}
+
+#[test]
+fn a_scoped_pending_consent_lives_until_it_is_dropped() {
+    let dir = scratch("scoped");
+    let guard = PendingConsent::start_in(
+        dir.path().to_path_buf(),
+        Deadline::after(60_000).expect("a deadline"),
+    )
+    .expect("a pending record");
+    assert!(pending_alive(&dir, now_ms()));
+    drop(guard);
+    assert!(!pending_alive(&dir, now_ms()));
+}
+
+#[test]
+fn a_second_pending_consent_restores_the_first_when_it_ends() {
+    let dir = scratch("scoped-nested");
+    let path = dir.join(super::PENDING);
+    let deadline = || Deadline::after(60_000).expect("a deadline");
+    let outer = PendingConsent::start_in(dir.path().to_path_buf(), deadline())
+        .expect("the first pending record");
+    let first = std::fs::read_to_string(&path).expect("the first record");
+    let inner = PendingConsent::start_in(dir.path().to_path_buf(), deadline())
+        .expect("the second pending record");
+    drop(inner);
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("the restored record"),
+        first
+    );
+    assert!(pending_alive(&dir, now_ms()));
+    drop(outer);
+    assert!(!pending_alive(&dir, now_ms()));
 }
 
 #[test]

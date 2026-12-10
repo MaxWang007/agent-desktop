@@ -35,7 +35,10 @@ fn gtk3_menu_items_match_their_popup_origin_instead_of_the_bar_label() {
         },
         transient_for: Some(7),
     };
-    let owner = PopupOwner::Client(7);
+    let owner = PopupOwner::Client {
+        id: 7,
+        sole_window: true,
+    };
     assert_eq!(
         matching_popup(&[decoy, popup], (screen, local), owner),
         Some(popup)

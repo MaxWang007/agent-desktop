@@ -76,6 +76,7 @@ fn error_code_origin(result: AdResult) -> Option<ErrorCode> {
         AdResult::ErrAppUnresponsive => ErrorCode::AppUnresponsive,
         AdResult::ErrSandboxNotFound => ErrorCode::SandboxNotFound,
         AdResult::ErrTreeTooLarge => ErrorCode::TreeTooLarge,
+        AdResult::ErrTextDropped => ErrorCode::TextDropped,
     })
 }
 
@@ -100,6 +101,7 @@ fn error_code_and_ad_result_error_variants_stay_in_bijection() {
         AdResult::ErrAppUnresponsive,
         AdResult::ErrSandboxNotFound,
         AdResult::ErrTreeTooLarge,
+        AdResult::ErrTextDropped,
     ] {
         let code = error_code_origin(result).expect("error variant must have an ErrorCode origin");
         assert_eq!(

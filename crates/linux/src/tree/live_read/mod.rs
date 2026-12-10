@@ -314,6 +314,7 @@ pub(crate) mod live_judge;
 pub(crate) mod live_offscreen;
 pub(crate) mod live_project;
 pub(crate) mod pointer_refusal;
+mod popup_owner;
 pub(crate) use pointer_refusal::get_element_bounds;
 #[cfg(test)]
 #[path = "live_menu_tests.rs"]

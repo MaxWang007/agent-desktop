@@ -30,7 +30,7 @@ fn a_node_that_died_between_listing_and_reading_is_missing_and_not_broken() {
 }
 
 #[test]
-#[ignore = "owns a private bus; run inside scripts/private-session.sh --wm"]
+#[ignore = "owns a private bus; run inside tests/e2e-linux/session/private-session.sh --wm"]
 fn shell_live_lost_role_connection_is_not_a_destroyed_node() {
     use std::io::{BufRead, BufReader};
     use std::process::{Child, Command, Stdio};

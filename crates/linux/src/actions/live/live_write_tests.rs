@@ -55,7 +55,7 @@ fn set_current_value(
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh"]
 fn write_live_the_chain_skips_an_absent_verb_and_reports_what_a_re_read_saw() {
     for label in TOOLKITS {
         let app = launch(label);
@@ -109,7 +109,7 @@ fn write_live_the_chain_skips_an_absent_verb_and_reports_what_a_re_read_saw() {
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh"]
 fn write_live_a_read_only_value_never_reads_back_as_written() {
     for label in TOOLKITS {
         let app = launch(label);
@@ -126,7 +126,7 @@ fn write_live_a_read_only_value_never_reads_back_as_written() {
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh"]
 fn write_live_an_index_the_node_does_not_have_changes_nothing() {
     for label in TOOLKITS {
         let app = launch(label);
@@ -158,7 +158,7 @@ fn write_live_an_index_the_node_does_not_have_changes_nothing() {
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh"]
 fn write_live_a_destroyed_widget_is_stale_where_the_toolkit_reports_it() {
     for label in TOOLKITS {
         let app = launch(label);
@@ -213,7 +213,7 @@ fn write_live_a_destroyed_widget_is_stale_where_the_toolkit_reports_it() {
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh"]
 fn write_live_a_stopped_app_is_a_timeout_that_may_have_landed() {
     for label in TOOLKITS {
         let app = launch(label);
@@ -257,7 +257,7 @@ fn write_live_a_stopped_app_is_a_timeout_that_may_have_landed() {
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh"]
 fn write_live_a_killed_app_is_a_stale_ref_that_was_not_delivered() {
     for label in TOOLKITS {
         let app = launch(label);

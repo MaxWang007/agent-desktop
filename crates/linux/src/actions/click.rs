@@ -9,15 +9,18 @@ use serde_json::json;
 use super::call::Target;
 use super::call::{do_action_at, resolve_verb};
 use super::select::container_target;
+use super::select::select_route::pointer_required_for;
 use super::toggle_state::toggle_reporting;
 use super::write::mutation::WriteReply;
 use crate::actions::call::run_semantic_chain;
 use crate::system::within;
-use crate::tree::capabilities::action_names::{click_verbs, toggle_verbs, verbs_for};
+use crate::tree::capabilities::action_names::{
+    checked_click_verbs, click_verbs, toggle_verbs, unproven_toggle_route, verbs_for,
+};
 use crate::tree::capabilities::action_read::{NodeView, read_node_view};
 use crate::tree::vocabulary::role_numbers::TABLE_CELL;
 use crate::tree::vocabulary::role_numbers::carries_checked;
-use crate::tree::vocabulary::states::{HAS_POPUP, SELECTABLE};
+use crate::tree::vocabulary::states::{HAS_POPUP, INDETERMINATE, SELECTABLE};
 use crate::tree::{AtspiElement, element::ancestry, list_children};
 
 pub(super) const POLL_STEP: Duration = Duration::from_millis(50);
@@ -150,6 +153,13 @@ fn toggles_in_place(role: Option<u32>, names: &[String]) -> bool {
     role.is_some_and(carries_checked) && resolve_verb(names, toggle_verbs(None)).is_some()
 }
 
+/// Whether a checked-role click goes through the verified toggle. An
+/// indeterminate control has no known checked state to read back, so its click
+/// keeps the plain click route instead of failing on the state read.
+fn verified_click_toggle(role: Option<u32>, indeterminate: Option<bool>) -> bool {
+    role.is_some_and(carries_checked) && indeterminate != Some(true)
+}
+
 /// Whether a click on a node ends as a selection by its parent: the last
 /// rung, offered only to a selectable table cell that names no action of its
 /// own. A node with an action of its own keeps every rung it had, in its
@@ -219,6 +229,20 @@ pub(crate) fn activate(target: &Target<'_>, action: &Action) -> Result<ActionRes
     {
         return Err(no_semantic_verb(action));
     }
+    if matches!(action, Action::Click)
+        && unproven_toggle_route(view.role(), names, || {
+            crate::tree::live_read::live_offscreen::toolkit_of(
+                target.bus,
+                target.element,
+                target.deadline,
+            )
+        })
+    {
+        return Err(pointer_required_for(
+            "Only a pointer click changes this element, which the interaction policy does not allow",
+            agent_desktop_core::headed_mode_suggestion("moves the pointer to click the element"),
+        ));
+    }
     let verbs = match action {
         Action::Click => click_verbs(view.role()),
         _ => verbs_for(action),
@@ -231,8 +255,17 @@ pub(crate) fn activate(target: &Target<'_>, action: &Action) -> Result<ActionRes
     };
     let before = matches!(action, Action::RightClick).then(|| view.observation());
     let own_verb = resolve_verb(names, verbs).is_some();
-    if matches!(action, Action::Click) && !own_verb && toggles_in_place(view.role(), names) {
-        return toggle_reporting(target, None, true);
+    if matches!(action, Action::Click)
+        && verified_click_toggle(view.role(), view.state(INDETERMINATE))
+    {
+        let verbs = checked_click_verbs(view.role(), names, || {
+            crate::tree::live_read::live_offscreen::toolkit_of(
+                target.bus,
+                target.element,
+                target.deadline,
+            )
+        });
+        return toggle_reporting(target, None, true, verbs);
     }
     let click_verb = matches!(action, Action::Click) && carries_click_verb(view.role(), names);
     if click_selects_through_parent(view.role(), click_verb, view.state(SELECTABLE))

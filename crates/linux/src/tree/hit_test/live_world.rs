@@ -107,10 +107,7 @@ impl HitWorld for LiveWorld<'_> {
         self.frame = Some(frame.clone());
         let global_position =
             crate::tree::properties::toolkit_trust::reports_global_position(&toolkit);
-        self.native_popup = if target.is_menu_target()
-            && frame_node.traits.role.present() == Some(&MENU)
-            && kind(&toolkit) == ToolkitKind::Gtk3
-        {
+        self.native_popup = if target.is_menu_target() && kind(&toolkit) == ToolkitKind::Gtk3 {
             DisplayReader::new(&self.caps).popup_containing(
                 target.pid(),
                 (screen, window),
@@ -133,9 +130,11 @@ impl HitWorld for LiveWorld<'_> {
         } else {
             None
         };
-        self.popup = frame_node.traits.role.present() == Some(&MENU)
-            && (kind(&toolkit) == ToolkitKind::Gtk4
-                || (target.is_menu_target() && kind(&toolkit) == ToolkitKind::Gtk3));
+        self.popup = reads_in_popup(
+            kind(&toolkit),
+            frame_node.traits.role.present() == Some(&MENU),
+            self.native_popup.is_some(),
+        );
         self.popup_rect = if self.popup && kind(&toolkit) == ToolkitKind::Gtk4 {
             within(deadline, async {
                 read_window_extents_async(connection, frame).await
@@ -274,3 +273,20 @@ fn popup_scale(
         _ => Some(Quarter::UNIT),
     }
 }
+
+/// Whether a target is read in a popup window of its own rather than in its
+/// managed window. A GTK4 menu node is a popup surface. A GTK3 menu target is
+/// in a popup when an override-redirect window of its process contains it,
+/// whatever the role of the control that opened the menu; a GTK3 popover drawn
+/// inside the managed window has no such window and stays in that window.
+fn reads_in_popup(toolkit: ToolkitKind, frame_is_menu: bool, own_popup_window: bool) -> bool {
+    match toolkit {
+        ToolkitKind::Gtk4 => frame_is_menu,
+        ToolkitKind::Gtk3 => own_popup_window,
+        ToolkitKind::Qt | ToolkitKind::Chromium | ToolkitKind::Other => false,
+    }
+}
+
+#[cfg(test)]
+#[path = "live_world_tests.rs"]
+mod tests;

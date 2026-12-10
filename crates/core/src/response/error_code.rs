@@ -42,4 +42,5 @@ error_codes! {
     AppUnresponsive => "APP_UNRESPONSIVE",
     TreeTooLarge => "TREE_TOO_LARGE",
     Internal => "INTERNAL",
+    TextDropped => "TEXT_DROPPED",
 }

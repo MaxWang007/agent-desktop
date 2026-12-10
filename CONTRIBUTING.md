@@ -24,7 +24,7 @@ Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 | macOS 13 or later | Needed to build and run the macOS adapter (`crates/macos/`). Requires the Xcode command-line tools. |
 | Windows | Builds the Windows adapter (`crates/windows/`). Windows only. Requires the MSVC build tools. |
 | Linux | Builds the Linux adapter (`crates/linux/`). Linux only. Live tests need an AT-SPI session. See `tests/e2e-linux/README.md`. |
-| Python 3 | `scripts/check-rust-file-size.sh` runs a Python helper and fails when no Python 3 is on `PATH`. |
+| Python 3 | `scripts/verify.sh` runs Python 3.8+ source, architecture, policy, and CI-hygiene checks and fails when no Python 3 is on `PATH`. |
 | Accessibility permission | macOS, for integration and E2E tests against real apps. Add the terminal you test from under **System Settings > Privacy & Security > Accessibility**. |
 | Screen Recording permission | macOS, for `screenshot` tests. Add the terminal under **System Settings > Privacy & Security > Screen Recording**. |
 
@@ -84,10 +84,7 @@ CI also checks what a local run can miss:
 
 `.githooks/pre-commit` mirrors the CI gates. The script is the authoritative list. For a commit that stages `.rs` or `.toml` files, the hook runs these over the host's package set:
 
-- `scripts/check-rust-file-size.sh`, `scripts/check-architecture.sh`, `scripts/check-stale-ref-constructor-misuse.sh` and `scripts/check-ci-hygiene.sh`
-- `cargo fmt --all -- --check`
-- Clippy with `-D warnings`
-- The `--lib` tests
+- `scripts/verify.sh --quick` (`scripts/check_rust_source.py`, `scripts/check_architecture.py`, `scripts/check_policy_separation.py`, `scripts/check-no-app-names.sh`, `scripts/check_ci_hygiene.py`, `cargo fmt`, `cargo clippy`, and `--lib` tests)
 
 When the commit touches `crates/ffi/`, the hook also runs the stub-adapter passthrough test and the cbindgen header-drift check. The drift check is skipped when cbindgen 0.29.4 is not installed. CI still runs it.
 
@@ -103,7 +100,7 @@ SKIP_PRECOMMIT=1 git commit -m "..."
 
 ## Engineering rules
 
-[AGENTS.md](AGENTS.md) holds the architecture, refs and output rules. The source checks enforce the rest: `scripts/check-rust-file-size.sh` (400-line cap, no non-doc comments), `scripts/check-architecture.sh` (layout, dependencies, test placement) and `scripts/check-no-app-names.sh`. Conventional Commits and the release steps are below. Run `bash scripts/verify.sh` before pushing.
+[AGENTS.md](AGENTS.md) holds the architecture, refs and output rules. The source checks enforce the rest: `scripts/check_rust_source.py` (400-line cap, no non-doc comments, `stale_ref` hygiene), `scripts/check_architecture.py` (layout, dependencies, test placement) and `scripts/check-no-app-names.sh`. Conventional Commits and the release steps are below. Run `bash scripts/verify.sh` before pushing.
 
 Skills stay in sync. A new command or a changed CLI flag must update the matching skill. Cross-platform behavior goes in `skills/agent-desktop/`. Platform behavior goes in `skills/agent-desktop-macos/`, `skills/agent-desktop-windows/` or `skills/agent-desktop-linux/`. C ABI changes go in `skills/agent-desktop-ffi/`. The binary embeds these skills and agents read them, so they must match the code.
 

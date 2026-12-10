@@ -34,6 +34,7 @@ pub(in crate::system::focus) struct Spec {
     pub(in crate::system::focus) hidden: bool,
     pub(in crate::system::focus) states: Vec<u32>,
     pub(in crate::system::focus) extra: Vec<ScriptedNode>,
+    pub(in crate::system::focus) extra_apps: Vec<ScriptedApp>,
     pub(in crate::system::focus) blocker: bool,
     pub(in crate::system::focus) menu: bool,
     pub(in crate::system::focus) stacking_unreadable: bool,
@@ -53,6 +54,7 @@ impl Spec {
             hidden: false,
             states: vec![SHOWING, VISIBLE, ACTIVE],
             extra: Vec::new(),
+            extra_apps: Vec::new(),
             blocker: false,
             menu: false,
             stacking_unreadable: false,
@@ -230,7 +232,9 @@ pub(in crate::system::focus) fn with_frame(
     check: impl FnOnce(&Scene, &Arc<SessionCapabilities>, &WindowInfo),
 ) {
     let frames = app(&spec);
-    drive(test, &[frames], world(spec), |scene| {
+    let mut apps = vec![frames];
+    apps.extend(spec.extra_apps.clone());
+    drive(test, &apps, world(spec), |scene| {
         let caps = caps_of(scene);
         let window = read_surface(&scene.bus, &caps, &scene.frame(0, 0), None, deadline())
             .expect("a read")

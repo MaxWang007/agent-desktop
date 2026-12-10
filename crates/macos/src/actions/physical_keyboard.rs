@@ -78,7 +78,7 @@ pub(super) fn owning_process(
     })
 }
 
-fn prepare_target(
+pub(super) fn prepare_target(
     element: &AXElement,
     policy: InteractionPolicy,
     deadline: Deadline,

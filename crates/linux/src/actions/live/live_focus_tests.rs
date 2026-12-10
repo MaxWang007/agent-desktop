@@ -7,7 +7,7 @@ use crate::tree::vocabulary::role_numbers::PUSH_BUTTON;
 use crate::tree::vocabulary::states::FOCUSED;
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh --wm"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh --wm"]
 fn a_headed_set_focus_moves_the_focus_to_a_button_of_a_toolkit_that_grants_it() {
     each_scripts(
         &widgets(),
@@ -45,7 +45,7 @@ fn a_headed_set_focus_moves_the_focus_to_a_button_of_a_toolkit_that_grants_it() 
 }
 
 #[test]
-#[ignore = "drives real desktop applications; run through scripts/private-session.sh --wm"]
+#[ignore = "drives real desktop applications; run through tests/e2e-linux/session/private-session.sh --wm"]
 fn a_headed_set_focus_on_a_gtk4_button_names_the_rejection_and_moves_nothing() {
     each_scripts(&widgets(), &[Toolkit::Gtk4], |toolkit, bench| {
         let button = bench
